@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Glossy Courses</string>
+    <string name="welcome_back">Welcome back</string>
+    <string name="home_tab">Home</string>
+    <string name="my_courses_tab">My Courses</string>
+    <string name="profile_tab">Profile</string>
+    <string name="admin_panel">Admin Panel</string>
+    <string name="buy_course">Buy Course</string>
+    <string name="watch_your_course">Watch Your Course</string>
+    <string name="apply_coupon">Apply</string>
+    <string name="course_loading_title">Your Course is Loading</string>
+    <string name="enter_access_code">Enter Course Access Code</string>
+    <string name="unlock_course">Unlock Course</string>
+</resources>

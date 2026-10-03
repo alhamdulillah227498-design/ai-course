@@ -1,0 +1,6 @@
+{
+  "name": "Glossy Courses",
+  "description": "Video course selling platform with glossy UI, episode-by-episode streaming, interactive quiz, coupon codes, admin management, and secure course unlocking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

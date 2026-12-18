@@ -121,12 +121,12 @@ final class EpisodePlayerSession: NSObject, ObservableObject {
         if AVPictureInPictureController.isPictureInPictureSupported() {
             let controller = AVPictureInPictureController(
                 playerLayer: layerView.playerLayer)
-            controller.delegate = self
+            controller?.delegate = self
             // Home jaane / app background hone par playing video
             // khud PiP me chala jayega (iOS 14.2+ API, target iOS 16).
-            controller.canStartPictureInPictureAutomaticallyFromInline = true
+            controller?.canStartPictureInPictureAutomaticallyFromInline = true
             pipController = controller
-            pipPossibleObservation = controller.observe(
+            pipPossibleObservation = controller?.observe(
                 \.isPictureInPicturePossible, options: [.initial, .new]
             ) { [weak self] controller, _ in
                 DispatchQueue.main.async {

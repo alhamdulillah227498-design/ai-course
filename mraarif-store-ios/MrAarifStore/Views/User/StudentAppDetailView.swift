@@ -1,9 +1,14 @@
 import SwiftUI
+import UIKit
 
 // Android AppInsideDetailScreen order: top bar -> logo+title block ->
 // stats row -> CTA capsule (+ coupon link) -> Screenshots -> About ->
 // Similar Apps. Sticky bottom bar / price card nahi hai (audit §6).
-// Download link browser me khulta hai (iOS par APK install nahi hota).
+// Download Android parity: APPS in-app download hote hain (progress +
+// cancel, Android AppDownloadHelper jaisa), SOFTWARE external browser
+// me khulta hai. APK iPhone par install nahi hota, isliye download ke
+// baad share/save sheet aati hai taaki file Android phone par bheji/
+// save ki ja sake.
 
 struct StudentAppDetailView: View {
     let app: StoreApp
@@ -25,6 +30,8 @@ struct StudentAppDetailView: View {
     @State private var searchExpanded = false
     @State private var searchText = ""
     @State private var selectedHighlight: HighlightItem?
+    @StateObject private var downloader = AppFileDownloader()
+    @State private var showDownloadedShare = false
 
     private var isOwned: Bool {
         repository.studentOwnsApp(app, user: auth.currentUser)
@@ -137,6 +144,24 @@ struct StudentAppDetailView: View {
                isPresented: $showPendingToast) {
             Button("OK", role: .cancel) {}
         }
+        .sheet(isPresented: $showDownloadedShare) {
+            if let fileURL = downloader.downloadedFileURL {
+                ActivityShareSheet(items: [fileURL])
+            }
+        }
+        .onChange(of: downloader.downloadedFileURL) { fileURL in
+            // Download complete hote hi share/save sheet (Android me
+            // install prompt aata hai; iPhone par APK install nahi
+            // hota, isliye share/save hi sahi next step hai).
+            if fileURL != nil && downloader.justFinished {
+                showDownloadedShare = true
+            }
+        }
+        .onChange(of: downloader.errorMessage) { message in
+            if let message {
+                downloadNote = message
+            }
+        }
         .onChange(of: auth.currentUser) { user in
             if user != nil && pendingBuy {
                 pendingBuy = false
@@ -145,6 +170,9 @@ struct StudentAppDetailView: View {
             }
         }
         .task {
+            if !app.isSoftware {
+                downloader.restoreExisting(fileName: downloadFileName)
+            }
             await repository.fetchPayments()
         }
         .refreshable {
@@ -404,18 +432,64 @@ struct StudentAppDetailView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            if downloader.isDownloading {
+                downloadProgressSection
+            }
+
+            if isOwned && !app.isSoftware {
+                // Android par download ke baad install hota hai;
+                // iPhone par APK install nahi hota — user ko saaf batao.
+                Text(downloader.downloadedFileURL != nil
+                     ? "Downloaded ✓ APK files can't be installed on iPhone — share/save the file and install it on an Android phone."
+                     : "Note: APK files can't be installed on iPhone. The file downloads in-app; share/save it and install on an Android phone.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
         }
+    }
+
+    // Android AppDownloadHelper jaisa progress: percent + size + cancel.
+    private var downloadProgressSection: some View {
+        VStack(spacing: 6) {
+            ProgressView(value: downloader.progress)
+                .tint(StudentAndroidUI.greenDownload)
+            HStack(spacing: 8) {
+                Text(downloader.progressText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.textSecondary)
+                Spacer()
+                Button("Cancel") {
+                    downloader.cancel()
+                }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Color(hex: 0xE53935))
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     private var ctaTitle: String {
         if isPending && !isOwned {
             return "Verification Pending ⏳ (Admin Will Approve)"
         }
+        if isOwned && downloader.isDownloading {
+            return "Downloading… \(Int(downloader.progress * 100))%"
+        }
+        if isOwned && !app.isSoftware && downloader.downloadedFileURL != nil {
+            return "Downloaded ✓ Share / Save File"
+        }
         return isOwned ? "Download" : "Pay to Download"
     }
 
     private var ctaIcon: String {
         if isPending && !isOwned { return "clock.fill" }
+        if isOwned && downloader.isDownloading { return "arrow.down.circle" }
+        if isOwned && !app.isSoftware && downloader.downloadedFileURL != nil {
+            return "square.and.arrow.up"
+        }
         return isOwned ? "arrow.down.circle.fill" : "creditcard.fill"
     }
 
@@ -434,12 +508,43 @@ struct StudentAppDetailView: View {
         }
     }
 
+    /// Download file ka naam: URL ka last component, warna app title.
+    private var downloadFileName: String {
+        if let url = StudentFormat.url(app.downloadUrl) {
+            let name = url.lastPathComponent
+                .removingPercentEncoding ?? url.lastPathComponent
+            if name.contains("."), !name.hasSuffix("/") {
+                return name
+            }
+        }
+        let safeTitle = app.title
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        return "\(safeTitle.isEmpty ? "app" : safeTitle).apk"
+    }
+
     private func startDownload() {
         guard let url = StudentFormat.url(app.downloadUrl) else {
             downloadNote = "Download link is not available yet. Please ask admin in support chat."
             return
         }
-        openURL(url)
+        if app.isSoftware {
+            // Software Android me bhi external browser se download
+            // hota hai — waisa hi rakho.
+            openURL(url)
+            return
+        }
+        // Apps: Android parity — in-app download with progress.
+        if downloader.isDownloading {
+            return
+        }
+        if downloader.downloadedFileURL != nil {
+            showDownloadedShare = true
+            return
+        }
+        downloader.start(url: url, fileName: downloadFileName,
+                         title: app.title)
     }
 
     // MARK: - Screenshots (audit §6.6: section hamesha, 130x220 r14)
@@ -1005,4 +1110,168 @@ struct StudentAppsListView: View {
             }
         }
     }
+}
+
+// MARK: - In-app app download (Android AppDownloadHelper parity)
+//
+// Android me apps app ke andar download hote hain (progress
+// notification + cancel + phir install). iOS par APK install nahi
+// hota, isliye: URLSession download + in-app progress/cancel, file
+// Documents/Downloads me save, complete hone par share/save sheet.
+// Software isse nahi jata — woh external browser me khulta hai.
+
+final class AppFileDownloader: NSObject, ObservableObject,
+    URLSessionDownloadDelegate {
+    @Published private(set) var isDownloading = false
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var downloadedFileURL: URL?
+    @Published private(set) var errorMessage: String?
+    /// true sirf jab download abhi-abhi complete hua ho (purani saved
+    /// file restore hone par share sheet khud nahi khulni chahiye).
+    @Published private(set) var justFinished = false
+
+    private var session: URLSession?
+    private var task: URLSessionDownloadTask?
+    private var fileName = "app.apk"
+    private var title = ""
+
+    private var downloadedBytes: Int64 = 0
+    private var totalBytes: Int64 = 0
+
+    var progressText: String {
+        let percent = Int(progress * 100)
+        if totalBytes > 0 {
+            return "Downloading… \(percent)% (\(Self.formatBytes(downloadedBytes)) / \(Self.formatBytes(totalBytes)))"
+        }
+        return "Downloading… \(percent)% (\(Self.formatBytes(downloadedBytes)))"
+    }
+
+    private static func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private static var downloadsDirectory: URL {
+        let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask
+        )[0]
+        return documents.appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    /// Pehle se download ki hui file ho to CTA "Share / Save" dikhaye.
+    func restoreExisting(fileName: String) {
+        let url = Self.downloadsDirectory.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: url.path) {
+            justFinished = false
+            downloadedFileURL = url
+        }
+    }
+
+    func start(url: URL, fileName: String, title: String) {
+        guard !isDownloading else { return }
+        self.fileName = fileName
+        self.title = title
+        errorMessage = nil
+        justFinished = false
+        progress = 0
+        downloadedBytes = 0
+        totalBytes = 0
+        isDownloading = true
+
+        let configuration = URLSessionConfiguration.default
+        configuration.allowsCellularAccess = true
+        let session = URLSession(configuration: configuration,
+                                 delegate: self, delegateQueue: .main)
+        self.session = session
+        let task = session.downloadTask(with: url)
+        self.task = task
+        task.resume()
+    }
+
+    func cancel() {
+        task?.cancel()
+        // didCompleteWithError (cancelled) state saaf kar dega.
+    }
+
+    private func finishSession() {
+        session?.finishTasksAndInvalidate()
+        session = nil
+        task = nil
+        isDownloading = false
+    }
+
+    // MARK: URLSessionDownloadDelegate (main queue par aata hai)
+
+    func urlSession(_ session: URLSession,
+                    downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        downloadedBytes = totalBytesWritten
+        totalBytes = totalBytesExpectedToWrite
+        if totalBytesExpectedToWrite > 0 {
+            progress = Double(totalBytesWritten)
+                / Double(totalBytesExpectedToWrite)
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        if let http = downloadTask.response as? HTTPURLResponse,
+           !(200...299).contains(http.statusCode) {
+            errorMessage = "Download failed (server error \(http.statusCode)). Please try again or ask admin in support chat."
+            finishSession()
+            return
+        }
+        do {
+            let directory = Self.downloadsDirectory
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true
+            )
+            let destination = directory.appendingPathComponent(fileName)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            // Temp file delegate return hote hi delete ho jati hai,
+            // isliye yahi move karna zaroori hai.
+            try FileManager.default.moveItem(at: location, to: destination)
+            progress = 1
+            justFinished = true
+            downloadedFileURL = destination
+            LocalNotificationCenter.post(
+                identifier: "download-\(fileName)",
+                title: "Download Complete ✓",
+                body: "\(title) downloaded. APK files can't be installed on iPhone — share/save it for an Android phone."
+            )
+        } catch {
+            errorMessage = "Download failed: \(error.localizedDescription)"
+        }
+        finishSession()
+    }
+
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    didCompleteWithError error: Error?) {
+        guard let error else { return }
+        // Success par didFinishDownloadingTo pehle hi handle kar chuka
+        // hota hai; yahan sirf error/cancel aata hai.
+        if (error as NSError).code != NSURLErrorCancelled {
+            errorMessage = "Download failed: \(error.localizedDescription)"
+        }
+        progress = 0
+        finishSession()
+    }
+}
+
+/// Share/save sheet (Save to Files, AirDrop, WhatsApp waghera).
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items,
+                                 applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController,
+                                context: Context) {}
 }

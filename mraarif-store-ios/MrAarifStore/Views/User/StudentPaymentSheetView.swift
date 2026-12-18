@@ -1,11 +1,91 @@
 import SwiftUI
 import Network
+import UIKit
 
 // Android payment bottom sheet (course + app, audit §11): "Secure
 // Payment", coupon dialog se pehle apply hota hai (sheet ke andar coupon
 // input nahi), QR + Save QR, Pay UPI ID copy, Proceed to Pay (teal),
 // UTR submit -> payments PENDING, phir sheet band (success screen nahi).
 // Coupon 100% = bina payment direct unlock (onCoupon100Unlock callback).
+//
+// iOS par Android jaisa system UPI chooser nahi hota: generic upi://
+// scheme contested hai (jo app pehle claim kare, aksar WhatsApp Pay,
+// wahi khul jata hai). Isliye yahan installed payment apps ki apni
+// list dikhti hai aur har app apne khaas URL scheme se khulta hai.
+// canOpenURL tabhi sahi jawab deta hai jab scheme project.yml ke
+// LSApplicationQueriesSchemes me declared ho.
+
+/// Ek UPI payment app option (chooser ki ek row).
+private struct StudentUpiAppOption: Identifiable {
+    let id: String
+    let name: String
+    let detail: String
+    let systemImage: String
+    /// (probe scheme, payment URL prefix) candidates, preference order me.
+    /// Google Pay ke do scheme hain (tez / gpay), isliye list hai.
+    let candidates: [(scheme: String, urlPrefix: String)]
+    /// Generic UPI hamesha dikhta hai (installed check ke bina try hota hai).
+    let alwaysShow: Bool
+
+    /// Installed candidate ka payment URL prefix, warna nil.
+    var installedUrlPrefix: String? {
+        for candidate in candidates {
+            if let probe = URL(string: "\(candidate.scheme)://"),
+               UIApplication.shared.canOpenURL(probe) {
+                return candidate.urlPrefix
+            }
+        }
+        return nil
+    }
+
+    var isInstalled: Bool {
+        alwaysShow || installedUrlPrefix != nil
+    }
+
+    static let all: [StudentUpiAppOption] = [
+        StudentUpiAppOption(
+            id: "phonepe",
+            name: "PhonePe",
+            detail: "Pay via PhonePe",
+            systemImage: "wallet.pass.fill",
+            candidates: [("phonepe", "phonepe://pay")],
+            alwaysShow: false
+        ),
+        StudentUpiAppOption(
+            id: "googlepay",
+            name: "Google Pay",
+            detail: "Pay via Google Pay",
+            systemImage: "g.circle.fill",
+            candidates: [("tez", "tez://upi/pay"),
+                         ("gpay", "gpay://upi/pay")],
+            alwaysShow: false
+        ),
+        StudentUpiAppOption(
+            id: "paytm",
+            name: "Paytm",
+            detail: "Pay via Paytm",
+            systemImage: "p.circle.fill",
+            candidates: [("paytmmp", "paytmmp://pay")],
+            alwaysShow: false
+        ),
+        StudentUpiAppOption(
+            id: "bhim",
+            name: "BHIM UPI",
+            detail: "Pay via BHIM UPI",
+            systemImage: "b.circle.fill",
+            candidates: [("bhim", "bhim://upi/pay")],
+            alwaysShow: false
+        ),
+        StudentUpiAppOption(
+            id: "generic",
+            name: "Other UPI App",
+            detail: "Phone ka default UPI app khulega",
+            systemImage: "creditcard.fill",
+            candidates: [("upi", "upi://pay")],
+            alwaysShow: true
+        )
+    ]
+}
 
 /// Offline state ke liye chhota network monitor (audit §11.10).
 final class StudentNetworkMonitor: ObservableObject {
@@ -49,7 +129,6 @@ struct StudentPaymentSheetView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @StateObject private var network = StudentNetworkMonitor()
 
     @State private var appliedDiscount = 0
@@ -119,7 +198,7 @@ struct StudentPaymentSheetView: View {
         .onAppear {
             appliedDiscount = initialDiscount
         }
-        .alert("No UPI payment app found. Please copy Pay UPI ID or scan QR.",
+        .alert("Payment app nahi khul paya. Please copy Pay UPI ID ya upar wala QR code scan karke pay karo.",
                isPresented: $showUpiAlert) {
             Button("Copy Pay UPI ID") {
                 StudentClipboard.copy(effectiveUpi)
@@ -266,13 +345,82 @@ struct StudentPaymentSheetView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(AppTheme.accentSuccess)
                 }
+                upiAppChooser
+            }
+        }
+    }
+
+    // MARK: - UPI app chooser
+
+    /// Sirf installed payment apps (+ generic "Other UPI App" hamesha).
+    private var installedUpiApps: [StudentUpiAppOption] {
+        StudentUpiAppOption.all.filter { $0.isInstalled }
+    }
+
+    private var hasSpecificUpiApp: Bool {
+        installedUpiApps.contains { !$0.alwaysShow }
+    }
+
+    private var upiAppChooser: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Proceed to Pay — Choose Payment App")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+            if !hasSpecificUpiApp {
+                // Koi known payment app installed nahi: QR (upar) +
+                // UPI ID copy fallback, generic UPI phir bhi try hoga.
+                Text("PhonePe / Google Pay / Paytm / BHIM installed nahi mila. Upar wala QR code scan karo, ya Pay UPI ID copy karke apne payment app se pay karo.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            ForEach(installedUpiApps) { app in
                 Button {
-                    payViaUpiApp()
+                    payViaUpiApp(app)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: app.systemImage)
+                            .font(.system(size: 22))
+                            .foregroundStyle(Color(hex: 0x0D9488))
+                            .frame(width: 36, height: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(app.name)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(app.detail)
+                                .font(.system(size: 11))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        Spacer()
+                        Text("₹\(Int(finalPrice.rounded()))")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x0D9488))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(AppTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12,
+                                         style: .continuous)
+                            .stroke(Color(hex: 0x0D9488).opacity(0.45),
+                                    lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            if !hasSpecificUpiApp {
+                Button {
+                    StudentClipboard.copy(effectiveUpi)
+                    upiCopied = true
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "creditcard.fill")
-                            .font(.system(size: 18))
-                        Text("Proceed to Pay")
+                        Image(systemName: "doc.on.doc.fill")
+                            .font(.system(size: 15))
+                        Text("Copy Pay UPI ID")
                             .font(.system(size: 13, weight: .bold))
                     }
                     .foregroundStyle(.white)
@@ -395,16 +543,35 @@ struct StudentPaymentSheetView: View {
 
     // MARK: - Actions
 
-    private func payViaUpiApp() {
-        let name = itemTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "MrAarifStore"
-        let link = "upi://pay?pa=\(effectiveUpi)&pn=\(name)&am=\(Int(finalPrice.rounded()))&cu=INR"
-        guard let url = URL(string: link) else {
+    /// Chooser me chuna gaya app uske khaas scheme se kholo.
+    /// Pehle generic upi:// khulta tha, jise iOS par jo app pehle
+    /// claim kare (aksar WhatsApp) wahi le leta tha — ab sirf
+    /// "Other UPI App" row hi generic scheme use karti hai.
+    private func payViaUpiApp(_ app: StudentUpiAppOption) {
+        let urlPrefix = app.installedUrlPrefix
+            ?? app.candidates.first?.urlPrefix
+        guard let urlPrefix,
+              var components = URLComponents(string: urlPrefix) else {
             showUpiAlert = true
             return
         }
-        openURL(url) { accepted in
-            if !accepted {
-                showUpiAlert = true
+        components.queryItems = [
+            URLQueryItem(name: "pa", value: effectiveUpi),
+            URLQueryItem(name: "pn", value: itemTitle),
+            URLQueryItem(name: "am",
+                         value: "\(Int(finalPrice.rounded()))"),
+            URLQueryItem(name: "cu", value: "INR"),
+            URLQueryItem(name: "tn", value: itemTitle)
+        ]
+        guard let url = components.url else {
+            showUpiAlert = true
+            return
+        }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            if !opened {
+                DispatchQueue.main.async {
+                    showUpiAlert = true
+                }
             }
         }
     }

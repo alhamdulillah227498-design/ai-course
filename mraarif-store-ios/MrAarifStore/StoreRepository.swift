@@ -94,12 +94,14 @@ final class StoreRepository: ObservableObject {
     func fetchStoreApps() async {
         await load("store_apps", query: "select=*&order=timestamp.desc") { (rows: [StoreApp]) in
             self.storeApps = rows.filter { !$0.id.isEmpty && !$0.title.isEmpty }
+            self.detectNewApps(self.storeApps)
         }
     }
 
     func fetchCourses() async {
         await load("courses", query: "select=*&order=created_at.desc") { (rows: [Course]) in
             self.courses = rows.filter { !$0.id.isEmpty && !$0.title.isEmpty }
+            self.detectNewCourses(self.courses)
         }
     }
 
@@ -127,12 +129,14 @@ final class StoreRepository: ObservableObject {
     func fetchPromptPosts() async {
         await load("prompt_posts", query: "select=*&order=created_at.desc") { (rows: [PromptPost]) in
             self.promptPosts = rows.filter { !$0.id.isEmpty }
+            self.detectNewPromptPosts(self.promptPosts)
         }
     }
 
     func fetchNotifications() async {
         await load("notifications", query: "select=*&order=timestamp.desc&limit=50") { (rows: [AppNotification]) in
             self.notifications = rows.filter { !$0.id.isEmpty && !$0.message.isEmpty }
+            self.detectNewNotifications(self.notifications)
         }
     }
 
@@ -168,6 +172,164 @@ final class StoreRepository: ObservableObject {
 
     func delete(_ table: String, query: String) async throws {
         try await client.delete(table, query: query)
+    }
+
+    // MARK: - New-content local notifications
+    //
+    // Har successful fetch ke baad last-seen fingerprints se compare
+    // hota hai (StudentLocalStore). Pehli fetch sirf baseline set
+    // karti hai. Naye/badle items queue hote hain aur thodi der
+    // (debounce) baad ek saath bheje jate hain taaki parallel refresh
+    // me har table alag-alag spam na kare. In-app sheet/badge
+    // notifications table se pehle ki tarah @Published se update hota
+    // hai. Asli APNs push sideload IPA me mumkin nahi — ye local
+    // notification hi best possible hai (NotificationsView.swift
+    // me LocalNotificationCenter dekho).
+
+    private struct PendingLocalNotification {
+        let identifier: String
+        let title: String
+        let body: String
+        let link: String
+    }
+
+    private var pendingLocalNotifications: [PendingLocalNotification] = []
+    private var flushTask: Task<Void, Never>?
+
+    private func queueLocalNotification(identifier: String, title: String,
+                                        body: String, link: String = "") {
+        pendingLocalNotifications.append(PendingLocalNotification(
+            identifier: identifier, title: title, body: body, link: link
+        ))
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            self?.flushPendingLocalNotifications()
+        }
+    }
+
+    /// Queue hue notifications turant bhejo. Background refresh handler
+    /// ise refresh() ke baad bulata hai taaki task khatam hone se
+    /// pehle deliver ho jayein.
+    func flushPendingLocalNotifications() {
+        flushTask?.cancel()
+        flushTask = nil
+        let pending = pendingLocalNotifications
+        pendingLocalNotifications = []
+        guard !pending.isEmpty else { return }
+        if pending.count <= 3 {
+            for item in pending {
+                LocalNotificationCenter.post(
+                    identifier: item.identifier,
+                    title: item.title, body: item.body, link: item.link
+                )
+            }
+        } else {
+            // Admin bulk add kare to 20 banner nahi, ek summary.
+            let preview = pending.prefix(2).map(\.body).joined(separator: "\n")
+            LocalNotificationCenter.post(
+                identifier: "content-summary-\(Int(Date().timeIntervalSince1970))",
+                title: "\(pending.count) New Updates 🎉",
+                body: preview + "\nTap to open MrAarif Store and see all."
+            )
+        }
+    }
+
+    private func detectNewCourses(_ courses: [Course]) {
+        let changed = StudentLocalStore.detectNewContent(
+            .course,
+            current: courses.map {
+                (id: $0.id,
+                 fingerprint: "\($0.title)|\($0.price)|\($0.episodes.count)|\($0.isComingSoon)")
+            }
+        )
+        for change in changed {
+            guard let course = courses.first(where: { $0.id == change.id })
+            else { continue }
+            queueLocalNotification(
+                identifier: "course-\(course.id)",
+                title: change.isNew ? "New Course Added 🎓" : "Course Updated 🎓",
+                body: course.title
+            )
+        }
+    }
+
+    private func detectNewApps(_ apps: [StoreApp]) {
+        // Apps aur software alag kind: ek ka baseline doosre ko
+        // disturb na kare, aur notification text sahi aaye.
+        for (kind, subset) in [
+            (StudentLocalStore.SeenContentKind.app, apps.filter { !$0.isSoftware }),
+            (StudentLocalStore.SeenContentKind.software, apps.filter(\.isSoftware))
+        ] {
+            let changed = StudentLocalStore.detectNewContent(
+                kind,
+                current: subset.map {
+                    (id: $0.id,
+                     fingerprint: "\($0.title)|\($0.version)|\($0.price)|\($0.downloadUrl)|\($0.size)")
+                }
+            )
+            for change in changed {
+                guard let app = subset.first(where: { $0.id == change.id })
+                else { continue }
+                let label = app.isSoftware ? "Software 💻" : "App 📱"
+                queueLocalNotification(
+                    identifier: "\(kind.rawValue)-\(app.id)",
+                    title: change.isNew ? "New \(label) Added" : "\(label) Updated",
+                    body: app.title
+                )
+            }
+        }
+    }
+
+    private func detectNewPromptPosts(_ posts: [PromptPost]) {
+        let changed = StudentLocalStore.detectNewContent(
+            .prompt,
+            current: posts.map {
+                (id: $0.id,
+                 fingerprint: "\($0.title)|\($0.updatedAt)|\($0.blocks.count)")
+            }
+        )
+        for change in changed {
+            guard let post = posts.first(where: { $0.id == change.id })
+            else { continue }
+            queueLocalNotification(
+                identifier: "prompt-\(post.id)",
+                title: change.isNew ? "New Prompt Post ✨" : "Prompt Post Updated ✨",
+                body: post.title.isEmpty ? "New prompt post available" : post.title
+            )
+        }
+    }
+
+    private func detectNewNotifications(_ notifications: [AppNotification]) {
+        // Sirf ALL type ka local banner: SINGLE kisi ek user ke liye
+        // hota hai (repository ko current user nahi pata, aur galat
+        // user/logout ke baad banner leak hoga) — woh in-app sheet/
+        // badge me pehle ki tarah dikhega. ADMIN aur payment-
+        // verification wale user ko kabhi nahi (audit §10.7).
+        let visible = notifications.filter { item in
+            guard item.targetType.uppercased() == "ALL" else { return false }
+            let message = item.message.lowercased()
+            return !message.contains("payment verification")
+                && !message.contains("verify payment")
+                && !message.contains("utr")
+        }
+        let changed = StudentLocalStore.detectNewContent(
+            .notification,
+            current: visible.map {
+                (id: $0.id, fingerprint: "\($0.message)|\($0.link)")
+            }
+        )
+        for change in changed where change.isNew {
+            guard let item = visible.first(where: { $0.id == change.id })
+            else { continue }
+            queueLocalNotification(
+                identifier: "notification-\(item.id)",
+                title: "MrAarif Store 🔔",
+                body: item.message,
+                link: item.link
+            )
+        }
     }
 
     // MARK: - Private

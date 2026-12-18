@@ -4,10 +4,26 @@ import SwiftUI
 //  - Admin login ho to seedha AdminDashboard
 //  - Warna student shell: upar custom glass header (Profile par nahi),
 //    neeche floating capsule dock (native TabView bar nahi),
-//    content dock ke peeche scroll hota hai.
+//    content header + dock dono ke peeche scroll hota hai (glass blur).
+//
+// Duplicate back fix: shell header har tab ke NavigationStack ke UPAR
+// rehta hai, isliye shell me apna back arrow rakhne se pushed screen par
+// do back dikhte the (shell ka tab-history back + detail ka custom/system
+// back, dono ke action alag). Isliye shell header me back NAHI hai —
+// tab root par dock hi navigation hai, pushed screen par sirf usi ka
+// ek back (custom ya system) dikhta hai.
 // Header search query + tab-switch action environment se tab views ko
 // milte hain (StudentComponents.swift me keys defined hain):
 //   @Environment(\.studentShellSearch) / @Environment(\.studentSwitchTab)
+
+/// Header height shell tak pahunchane ke liye (search khulne par badhti hai).
+private struct HeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 64
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
 
 struct ContentView: View {
     @EnvironmentObject private var auth: AuthManager
@@ -16,7 +32,12 @@ struct ContentView: View {
     @AppStorage("student_theme_mode") private var themeMode = "auto"
 
     @State private var selectedTab: StudentTab = .home
-    @State private var tabHistory: [StudentTab] = [.home]
+    /// Selected dock pill ka morph animation (matchedGeometry).
+    @Namespace private var dockNamespace
+    /// Header ki measured height — content ko utna top inset milta hai
+    /// taaki pehla text/button header ke neeche na dhake, lekin scroll
+    /// karne par content glass ke peeche se guzre.
+    @State private var headerHeight: CGFloat = 64
     @State private var searchExpanded = false
     @State private var searchQuery = ""
     @State private var showNotifications = false
@@ -46,34 +67,55 @@ struct ContentView: View {
     // MARK: - Student shell (header + content + floating dock)
 
     private var studentShell: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
+        // Header + dock content ke UPAR float karte hain (VStack me nahi),
+        // isliye scroll hota content dono glass ke peeche blur dikhta hai.
+        // safeAreaInset se scroll content ki shuruaat header ke neeche se
+        // hoti hai — text/buttons dhakte nahi, sirf scroll par peeche jate hain.
+        tabContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear
+                    .frame(height: selectedTab == .profile ? 0 : headerHeight)
+            }
+            .overlay(alignment: .top) {
                 if selectedTab != .profile {
                     header
+                        .transition(
+                            .move(edge: .top).combined(with: .opacity)
+                        )
                 }
-                tabContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            dock
-                .padding(.horizontal, 10)
-                .padding(.bottom, 2)
-        }
-        .background {
-            StudentLiquidBackground()
-                .ignoresSafeArea()
-        }
-        .environment(\.studentShellSearch, searchExpanded ? searchQuery : "")
-        .environment(\.studentSwitchTab) { tab in
-            switchTab(tab)
-        }
-        .sheet(isPresented: $showNotifications) {
-            NavigationStack {
-                NotificationsView()
+            .overlay(alignment: .bottom) {
+                dock
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
             }
-            .presentationDetents([.large])
+            .onPreferenceChange(HeaderHeightKey.self) { height in
+                if height > 0 {
+                    headerHeight = height
+                }
+            }
+            // Search khulne/band hone par content inset bhi smooth sarakta hai.
+            .animation(
+                .spring(response: 0.4, dampingFraction: 0.85),
+                value: headerHeight
+            )
+            .background {
+                StudentLiquidBackground()
+                    .ignoresSafeArea()
+            }
+            .environment(\.studentShellSearch, searchExpanded ? searchQuery : "")
+            .environment(\.studentSwitchTab) { tab in
+                switchTab(tab)
+            }
+            .sheet(isPresented: $showNotifications) {
+                NavigationStack {
+                    NotificationsView()
+                }
+                .presentationDetents([.large])
+                .studentTheme()
+            }
             .studentTheme()
-        }
-        .studentTheme()
     }
 
     /// Saare tabs zinda rehte hain (TabView jaisa state preserve),
@@ -100,32 +142,18 @@ struct ContentView: View {
 
     private func switchTab(_ tab: StudentTab) {
         guard tab != selectedTab else { return }
-        if tabHistory.last != tab {
-            tabHistory.append(tab)
-        }
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+        // Liquid spring: dock pill morph + label + content crossfade
+        // sab ek hi animation me chalte hain.
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) {
             selectedTab = tab
         }
     }
 
-    /// Android back: tab history se pichla tab, warna Home.
-    private func goBack() {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
-            if tabHistory.count > 1 {
-                tabHistory.removeLast()
-                selectedTab = tabHistory.last ?? .home
-            } else {
-                tabHistory = [.home]
-                selectedTab = .home
-            }
-        }
-    }
-
-    // MARK: - Header (glass gradient 80% -> 40% + sheen)
+    // MARK: - Header (Liquid Glass bar, content peeche blur dikhta hai)
 
     private var header: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 if selectedTab == .home {
                     homeHeaderLeft
                     Spacer()
@@ -133,7 +161,11 @@ struct ContentView: View {
                     searchToggleButton
                     notificationButton
                 } else {
-                    backButton
+                    // Shell back nahi (duplicate back fix, upar note dekho) —
+                    // search button jitni jagah chhodi hai taaki title
+                    // bilkul center rahe, Android layout jaisa.
+                    Color.clear
+                        .frame(width: 42, height: 42)
                     Spacer()
                     Text(headerTitle)
                         .font(.system(size: 24, weight: .black))
@@ -156,20 +188,39 @@ struct ContentView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background {
-            ZStack(alignment: .top) {
-                AppTheme.headerGradient
-                LinearGradient(
-                    colors: [
-                        Color(argb: 0x35FFFFFF),
-                        Color(argb: 0x0AFFFFFF),
-                        .clear
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 32)
-            }
+            // Frosted material + specular kinara + soft shadow.
+            // Status bar tak glass jaye isliye top safe area ignore.
+            LiquidGlassBackground(
+                shape: Rectangle(),
+                tint: AppTheme.brandPrimary,
+                tintOpacity: 0.07,
+                shadowRadius: 16,
+                shadowY: 6,
+                shadowOpacity: 0.7
+            )
             .ignoresSafeArea(edges: .top)
+        }
+        .overlay(alignment: .bottom) {
+            // Neeche wala specular kinara: beech me bright, side par fade —
+            // glass bar content se yahin alag dikhta hai.
+            LinearGradient(
+                colors: [
+                    .clear,
+                    Color.white.opacity(0.55),
+                    AppTheme.brandPrimary.opacity(0.25),
+                    .clear
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 1)
+        }
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .preference(key: HeaderHeightKey.self,
+                                value: geo.size.height)
+            }
         }
     }
 
@@ -197,20 +248,14 @@ struct ContentView: View {
             Button {
                 switchTab(.profile)
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(AppTheme.violetBackground)
-                        .frame(width: 38, height: 38)
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(AppTheme.brandPrimary)
-                }
-                .overlay(
-                    Circle().stroke(AppTheme.brandPrimary.opacity(0.5),
-                                    lineWidth: 1.5)
-                )
+                Image(systemName: "person.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(AppTheme.brandPrimary)
+                    .frame(width: 38, height: 38)
+                    .liquidGlassCircle(tint: AppTheme.selectedViolet,
+                                       tintOpacity: 0.18)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
             .padding(.leading, 4)
 
             Text("Hi, \(displayName)")
@@ -241,8 +286,9 @@ struct ContentView: View {
                     isDarkEffective ? AppTheme.accentGold : AppTheme.textPrimary
                 )
                 .frame(width: 38, height: 38)
+                .liquidGlassCircle()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
         .accessibilityLabel("Toggle Theme")
     }
 
@@ -256,25 +302,18 @@ struct ContentView: View {
             }
         } label: {
             Image(systemName: searchExpanded ? "xmark" : "magnifyingglass")
-                .font(.system(size: 24, weight: .medium))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(AppTheme.textPrimary)
+                .frame(width: 38, height: 38)
+                .liquidGlassCircle(
+                    tint: searchExpanded
+                        ? AppTheme.selectedViolet : AppTheme.brandPrimary,
+                    tintOpacity: searchExpanded ? 0.22 : 0.08
+                )
                 .frame(width: 42, height: 42)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
         .accessibilityLabel("Search")
-    }
-
-    private var backButton: some View {
-        Button {
-            goBack()
-        } label: {
-            Image(systemName: "arrow.left")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(AppTheme.textPrimary)
-                .frame(width: 42, height: 42)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Back")
     }
 
     private var unreadCount: Int {
@@ -296,8 +335,10 @@ struct ContentView: View {
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "bell.fill")
-                    .font(.system(size: 24))
+                    .font(.system(size: 20))
                     .foregroundStyle(AppTheme.textPrimary)
+                    .frame(width: 38, height: 38)
+                    .liquidGlassCircle()
                     .frame(width: 42, height: 42)
                 if unreadCount > 0 {
                     Text("\(unreadCount)")
@@ -311,7 +352,7 @@ struct ContentView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
         .accessibilityLabel("Notifications")
     }
 
@@ -340,30 +381,19 @@ struct ContentView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background {
-            ZStack {
-                Capsule()
-                    .fill(AppTheme.dockFrost)
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            stops: [
-                                Gradient.Stop(color: Color(argb: 0x18FFFFFF),
-                                              location: 0),
-                                Gradient.Stop(color: Color(argb: 0x04FFFFFF),
-                                              location: 0.3),
-                                Gradient.Stop(color: .clear, location: 0.55)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-            }
-        }
-        .overlay(
-            Capsule().stroke(AppTheme.dockBorder, lineWidth: 1)
+        // Floating Liquid Glass capsule: peeche scroll hota content
+        // material se blur dikhta hai, top kinare par specular highlight,
+        // andar halka brand tint + soft shadow (iOS glass dock jaisa).
+        .liquidGlassCapsule(
+            tint: AppTheme.brandPrimary,
+            tintOpacity: 0.10,
+            shadowRadius: 22,
+            shadowY: 10
         )
-        // Android dock shadowElevation 0 hai — shadow nahi lagana.
+        .animation(
+            .spring(response: 0.45, dampingFraction: 0.78),
+            value: selectedTab
+        )
     }
 
     private func dockItem(_ item: DockTab) -> some View {
@@ -374,9 +404,33 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 ZStack {
                     if isSelected {
+                        // Safed glass gola: upar chamak, neeche halka violet.
                         Circle()
-                            .fill(Color.white)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        .white,
+                                        Color.white.opacity(0.82)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
                             .frame(width: 34, height: 34)
+                            .overlay(
+                                Circle().stroke(
+                                    Color.white.opacity(0.7),
+                                    lineWidth: 0.8
+                                )
+                            )
+                            .shadow(
+                                color: AppTheme.selectedViolet.opacity(0.35),
+                                radius: 5,
+                                x: 0,
+                                y: 2
+                            )
+                            .transition(.scale(scale: 0.6)
+                                .combined(with: .opacity))
                     }
                     Image(systemName: item.systemImage)
                         .font(.system(size: 20, weight: .semibold))
@@ -385,6 +439,7 @@ struct ContentView: View {
                                 ? AppTheme.selectedViolet
                                 : AppTheme.dockUnselected
                         )
+                        .scaleEffect(isSelected ? 1.05 : 1)
                 }
                 .frame(width: 34, height: 34)
 
@@ -394,7 +449,12 @@ struct ContentView: View {
                         .tracking(-0.2)
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .transition(.opacity)
+                        .fixedSize()
+                        .transition(
+                            .opacity.combined(
+                                with: .scale(scale: 0.8, anchor: .leading)
+                            )
+                        )
                 }
             }
             .padding(
@@ -404,20 +464,25 @@ struct ContentView: View {
             )
             .background {
                 if isSelected {
-                    ZStack {
-                        Capsule()
-                            .fill(AppTheme.selectedViolet)
-                        Capsule()
-                            .fill(AppTheme.sheenGradient(topAlpha: 0.22,
-                                                          midAlpha: 0.03))
-                    }
+                    // Glassy violet pill: material ke upar gehra brand tint,
+                    // specular kinara + inner glow LiquidGlassBackground se.
+                    // matchedGeometry se pill ek tab se doosre tab tak
+                    // liquid ki tarah morph hokar jaata hai.
+                    LiquidGlassBackground(
+                        shape: Capsule(style: .continuous),
+                        tint: AppTheme.selectedViolet,
+                        tintOpacity: 0.82,
+                        shadowRadius: 12,
+                        shadowY: 5,
+                        shadowOpacity: 0.8
+                    )
+                    .matchedGeometryEffect(
+                        id: "dockSelectedPill",
+                        in: dockNamespace
+                    )
                 }
             }
-            .overlay {
-                if isSelected {
-                    Capsule().stroke(Color.white.opacity(0.38), lineWidth: 0.8)
-                }
-            }
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
         .accessibilityLabel(item.label)

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import AVFoundation
 
 // Android CourseDetailContent order: top row (Back/close) -> title ->
 // category/price row -> description -> views row -> video player/locked
@@ -60,7 +61,7 @@ struct StudentCourseDetailView: View {
            let episode = course.episodes.first(where: { $0.id == selectedEpisodeId }) {
             return episode
         }
-        return course.episodes.first { $0.isFree } ?? course.episodes.first
+        return course.episodes.first { isFreeEpisode($0) } ?? course.episodes.first
     }
 
     private var selectedIndex: Int {
@@ -68,8 +69,20 @@ struct StudentCourseDetailView: View {
         return course.episodes.firstIndex(where: { $0.id == selectedEpisode.id }) ?? 0
     }
 
+    /// Android StudentScreen playable rule:
+    /// `isOwned || ep.isFree || ep.episodeNumber == 1` — pehla episode
+    /// hamesha free preview hai, admin ke selected free episodes bhi
+    /// sabko (guest/non-purchased) dikhte aur chalte hain. Android
+    /// decode me bhi `isFree` key missing ho to pehla episode free
+    /// default hota hai (SupabaseDbManager optBoolean("isFree", j==0));
+    /// iOS Models decode default false hai, isliye episodeNumber == 1
+    /// wala rule yahan zaroori hai warna free episode locked dikhta tha.
+    private func isFreeEpisode(_ episode: CourseEpisode) -> Bool {
+        episode.isFree || episode.episodeNumber == 1
+    }
+
     private func canWatch(_ episode: CourseEpisode) -> Bool {
-        isOwned || episode.isFree
+        isOwned || isFreeEpisode(episode)
     }
 
     var body: some View {
@@ -92,7 +105,8 @@ struct StudentCourseDetailView: View {
                    let notesUrl = StudentFormat.url(course.notesUrl) {
                     materialsButton(notesUrl)
                 }
-                if !isOwned, let preview = course.episodes.first(where: \.isFree) {
+                if !isOwned,
+                   let preview = course.episodes.first(where: { isFreeEpisode($0) }) {
                     freePreviewCard(preview)
                 }
                 if course.totalEpisodes > 0 {
@@ -180,6 +194,10 @@ struct StudentCourseDetailView: View {
             if let user = auth.currentUser {
                 await repository.refreshUserData(userId: user.uid)
             }
+        }
+        .onAppear {
+            // Silent switch par bhi video sound aaye (.playback session).
+            AudioSessionManager.activatePlayback()
         }
         .onDisappear {
             inlinePlayer?.pause()
@@ -763,12 +781,31 @@ struct StudentCourseDetailView: View {
                     .foregroundStyle(isPlaying ? .white : AppTheme.brandPrimary)
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text("Ep. \(episode.episodeNumber): \(episode.title)")
-                    .font(.system(size: 14,
-                                  weight: isPlaying ? .bold : .semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    Text("Ep. \(episode.episodeNumber): \(episode.title)")
+                        .font(.system(size: 14,
+                                      weight: isPlaying ? .bold : .semibold))
+                        .foregroundStyle(watchable
+                                         ? AppTheme.textPrimary
+                                         : AppTheme.textSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    // Free episode sabko saaf dikhe (guest bhi) — Android
+                    // me play icon vs lock se pata chalta tha, iOS par
+                    // FREE pill se visibility pakki.
+                    if !isOwned && isFreeEpisode(episode) {
+                        Text("FREE")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(StudentAndroidUI.green16)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(light: 0xE8F5E9, dark: 0x1E2A22))
+                            .clipShape(RoundedRectangle(cornerRadius: 4,
+                                                        style: .continuous))
+                    }
+                }
+                // Android locked row: sirf lock icon + title, Mark Done nahi.
+                if watchable {
                 Button {
                     watchedIds = StudentLocalStore.toggleWatched(
                         courseId: course.id, episodeId: episode.id
@@ -792,6 +829,7 @@ struct StudentCourseDetailView: View {
                                                 style: .continuous))
                 }
                 .buttonStyle(.plain)
+                }
             }
             Spacer()
         }
@@ -830,11 +868,17 @@ struct StudentCourseDetailView: View {
             durationText: episode.duration,
             watchedTimestamp: Int64(Date().timeIntervalSince1970 * 1000)
         ))
+        // Play se pehle audio session pakka active karo — warna silent
+        // switch ON par video bina sound ke chalta tha.
+        AudioSessionManager.activatePlayback()
         if StudentFormat.isDirectVideo(episode.videoUrl),
            let url = StudentFormat.url(episode.videoUrl) {
             inlinePlayer?.pause()
-            inlinePlayer = AVPlayer(url: url)
-            inlinePlayer?.play()
+            let player = AVPlayer(url: url)
+            player.isMuted = false
+            player.volume = 1.0
+            inlinePlayer = player
+            player.play()
         } else {
             playingEpisode = episode
         }

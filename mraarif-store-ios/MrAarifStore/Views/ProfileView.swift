@@ -14,6 +14,7 @@ struct ProfileView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("student_theme_mode") private var themeMode = "auto"
@@ -76,7 +77,12 @@ struct ProfileView: View {
             .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        .navigationBarHidden(true)
+        // Profile ka apna in-content header hai; system nav bar hide
+        // (do nav bar na banein). Pushed screens apna ek custom back
+        // dikhati hain, edge swipe-back enabler se chalu rehta hai.
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .background(StudentSwipeBackEnabler())
         .alert("Edit Name", isPresented: $showEditName) {
             TextField("Your name", text: $editNameInput)
             Button("Save") {
@@ -130,6 +136,22 @@ struct ProfileView: View {
     // Audit §8.1: in-content header + red logout pill, confirm nahi.
     private var profileHeaderRow: some View {
         HStack {
+            // Push hone par (pushMode) ek hi custom back; tab root par
+            // back nahi (wahan dock se tab badalta hai). Pehle pushMode
+            // me koi back hi nahi tha — stuck ho sakta tha.
+            if pushMode {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+            }
             Text("Profile")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(AppTheme.textPrimary)
@@ -1285,9 +1307,11 @@ struct StudentWatchHistoryView: View {
                         Image(systemName: "arrow.left")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(AppTheme.textPrimary)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Full Watch History")
                             .font(.system(size: 18, weight: .bold))
@@ -1351,7 +1375,9 @@ struct StudentWatchHistoryView: View {
             .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        .navigationBarHidden(true)
+        // Ek hi back: upar wala custom arrow; system nav bar/back hide.
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .sheet(item: $playingItem) { item in
             StudentVideoPlayerView(title: item.episodeTitle,
                                    videoUrl: item.videoUrl)

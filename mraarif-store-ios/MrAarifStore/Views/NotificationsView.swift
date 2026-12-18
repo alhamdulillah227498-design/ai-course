@@ -1,4 +1,7 @@
 import SwiftUI
+import UIKit
+import UserNotifications
+import BackgroundTasks
 
 // Notifications bottom sheet (audit §10): header + count pill + Clear
 // All + close X, card rows, per-item X delete, khulte hi sab read.
@@ -209,5 +212,157 @@ struct NotificationsView: View {
         .padding(14)
         .background(Color(light: 0xF9FAFD, dark: 0x1E2238))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+// MARK: - Local notifications (admin add/update par)
+//
+// Sach ye hai: asli APNs push unsigned/sideload IPA me nahi ho sakta
+// (uske liye paid Apple Developer account + push entitlement +
+// server se APNs token chahiye). Isliye yahan local notifications
+// hain: app open/refresh par, aur best-effort background refresh par,
+// Supabase se naye items detect karke (StoreRepository +
+// StudentLocalStore.detectNewContent) yahi se banner bheja jata hai.
+// App band ho aur iOS background refresh na chalaye to notification
+// agle app-open par aayega — ye iOS ki limit hai, guarantee nahi.
+
+enum LocalNotificationCenter {
+    /// Foreground me bhi banner dikhane ke liye delegate zinda rakho.
+    private static let delegate = LocalNotificationDelegate()
+
+    /// App launch par ek baar bulao. System prompt sirf pehli baar
+    /// (notDetermined) aata hai; deny ke baad dobara nahi poochta.
+    static func requestAuthorizationOnce() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = delegate
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    static func post(identifier: String, title: String, body: String,
+                     link: String = "") {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        if !link.isEmpty {
+            content.userInfo = ["link": link]
+        }
+        // trigger nil = turant deliver karo.
+        let request = UNNotificationRequest(
+            identifier: identifier, content: content, trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+}
+
+private final class LocalNotificationDelegate: NSObject,
+    UNUserNotificationCenterDelegate {
+    // App khula ho tab bhi banner + sound dikhao, warna refresh par
+    // bheja gaya notification chup-chaap Notification Center me
+    // chala jayega aur user ko pata hi nahi chalega.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler:
+            @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound, .badge])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if let link = response.notification.request.content
+            .userInfo["link"] as? String,
+           let url = URL(string: link),
+           url.scheme == "http" || url.scheme == "https" {
+            UIApplication.shared.open(url)
+        }
+        completionHandler()
+    }
+}
+
+// MARK: - Background refresh (best-effort)
+//
+// BGAppRefreshTask: iOS khud decide karta hai kab chalana hai
+// (usage pattern, battery, Low Power Mode par depend) — koi fixed
+// interval guarantee nahi hoti, app force-quit ho to bilkul nahi
+// chalta. Chal jaye to Supabase refresh karke naye items ka local
+// notification bhej deta hai.
+//
+// ZAROORI: identifier Info.plist ke BGTaskSchedulerPermittedIdentifiers
+// me hona chahiye, warna register/submit fail hoga aur background
+// refresh kabhi nahi chalega (foreground detection phir bhi chalega).
+// project.yml me coordinator ko ye add karna hai — report dekho.
+
+enum BackgroundRefreshScheduler {
+    static let taskIdentifier = "com.mraarif.store.supabase.refresh"
+
+    /// App launch (didFinishLaunching ke barabar, App.init) me bulao —
+    /// BGTaskScheduler ki requirement hai ki handler launch khatam
+    /// hone se pehle register ho.
+    static func register() {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: taskIdentifier,
+            using: nil
+        ) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            handle(refreshTask)
+        }
+    }
+
+    /// Agla background refresh schedule karo (app background me jaye
+    /// tab aur har background run ke baad).
+    static func schedule() {
+        let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+        // Sabse jaldi 30 min baad; asal time iOS decide karega.
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private static func handle(_ task: BGAppRefreshTask) {
+        // Agla run pehle hi schedule kar do, warna chain toot jayegi.
+        schedule()
+
+        let completion = TaskCompletionGuard(task: task)
+        let work = Task { @MainActor in
+            // Fresh repository: detection fetch ke andar hota hai aur
+            // local notifications queue ho jati hain; flush karke
+            // turant bhej do taaki task khatam hone se pehle deliver
+            // ho jayein.
+            let repository = StoreRepository()
+            await repository.refresh()
+            repository.flushPendingLocalNotifications()
+            completion.complete(success: !Task.isCancelled)
+        }
+        task.expirationHandler = {
+            work.cancel()
+            completion.complete(success: false)
+        }
+    }
+}
+
+/// setTaskCompleted sirf ek baar bulana hai; expiration aur normal
+/// completion dono race kar sakte hain.
+private final class TaskCompletionGuard {
+    private let task: BGAppRefreshTask
+    private let lock = NSLock()
+    private var completed = false
+
+    init(task: BGAppRefreshTask) {
+        self.task = task
+    }
+
+    func complete(success: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !completed else { return }
+        completed = true
+        task.setTaskCompleted(success: success)
     }
 }

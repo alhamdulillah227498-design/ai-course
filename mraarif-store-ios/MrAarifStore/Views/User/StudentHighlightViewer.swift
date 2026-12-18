@@ -11,31 +11,42 @@ struct StudentHighlightViewer: View {
     let startId: String
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selection: String = ""
+    @State private var selection: String
+
+    init(highlights: [HighlightItem], startId: String) {
+        self.highlights = highlights
+        self.startId = startId
+        // Pehle selection onAppear me set hota tha — pehli highlight
+        // ek pal dikh kar jump hoti thi. Ab seedha tapped wali khulti hai.
+        _selection = State(initialValue: startId)
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TabView(selection: $selection) {
-                ForEach(highlights) { item in
-                    StudentHighlightPage(item: item)
-                        .tag(item.id)
-                        .rotationEffect(.degrees(-90))
-                        .frame(
-                            width: UIScreen.main.bounds.height,
-                            height: UIScreen.main.bounds.width
-                        )
+            // Size GeometryReader se (UIScreen.main.bounds nahi):
+            // fullScreenCover ke asal size ke hisaab se page banta hai,
+            // photo offset/kata nahi lagta.
+            GeometryReader { geo in
+                TabView(selection: $selection) {
+                    ForEach(highlights) { item in
+                        StudentHighlightPage(item: item)
+                            .tag(item.id)
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: geo.size.height,
+                                   height: geo.size.width)
+                    }
                 }
+                .frame(width: geo.size.height, height: geo.size.width)
+                .rotationEffect(.degrees(90), anchor: .topLeading)
+                .offset(x: geo.size.width)
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .background(Color.black)
             }
-            .frame(
-                width: UIScreen.main.bounds.height,
-                height: UIScreen.main.bounds.width
-            )
-            .rotationEffect(.degrees(90), anchor: .topLeading)
-            .offset(x: UIScreen.main.bounds.width)
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(Color.black)
             .ignoresSafeArea()
 
+            // Close button safe area ke andar rehta hai (pehle pura
+            // ZStack ignoresSafeArea tha, X notch ke neeche chala
+            // jata tha aur tap miss hota tha).
             Button {
                 dismiss()
             } label: {
@@ -47,16 +58,16 @@ struct StudentHighlightViewer: View {
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
                 }
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 16)
-            .padding(.top, 12)
+            .accessibilityLabel("Close")
+            .padding(.leading, 12)
+            .padding(.top, 8)
+            .zIndex(1)
         }
-        .background(Color.black)
-        .ignoresSafeArea()
-        .onAppear {
-            selection = startId
-        }
+        .background(Color.black.ignoresSafeArea())
     }
 }
 
@@ -72,9 +83,15 @@ struct StudentHighlightPage: View {
     var body: some View {
         ZStack {
             Color.black
-            mediaSection
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+            // Media ko page ka exact size milta hai; bina fixed frame
+            // ke aspectFill/Fit image page se bahar phailti thi aur
+            // photo kata/stretched lagta tha.
+            GeometryReader { geo in
+                mediaSection(size: geo.size)
+                    .frame(width: geo.size.width,
+                           height: geo.size.height)
+                    .clipped()
+            }
 
             VStack(spacing: 0) {
                 LinearGradient(
@@ -163,10 +180,11 @@ struct StudentHighlightPage: View {
     }
 
     @ViewBuilder
-    private var mediaSection: some View {
+    private func mediaSection(size: CGSize) -> some View {
         if item.isVideo && StudentFormat.isDirectVideo(item.mediaUrl),
            let url = StudentFormat.url(item.mediaUrl) {
             VideoPlayer(player: player)
+                .frame(width: size.width, height: size.height)
                 .onAppear {
                     if player == nil {
                         player = AVPlayer(url: url)
@@ -185,19 +203,30 @@ struct StudentHighlightPage: View {
                         systemFallback: "sparkles",
                         contentMode: .fill
                     )
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
                     Image(systemName: "play.circle.fill")
                         .font(.system(size: 64))
                         .foregroundStyle(.white.opacity(0.9))
                 }
+                .frame(width: size.width, height: size.height)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         } else {
+            // Android viewer: mediaUrl pehle (thumbnail nahi) aur
+            // ContentScale.Fit — puri photo dikhti hai, katti nahi,
+            // stretch bhi nahi hoti; khali jagah black rehti hai.
+            // Pehle yahan thumbnail + .fill tha, isliye photo kata
+            // hua aur low-quality lagta tha.
             StudentRemoteImage(
-                urlString: item.thumbnailUrl.isEmpty
-                    ? item.mediaUrl : item.thumbnailUrl,
+                urlString: item.mediaUrl.isEmpty
+                    ? item.thumbnailUrl : item.mediaUrl,
                 systemFallback: "sparkles",
-                contentMode: .fill
+                contentMode: .fit
             )
+            .frame(width: size.width, height: size.height)
+            .clipped()
         }
     }
 

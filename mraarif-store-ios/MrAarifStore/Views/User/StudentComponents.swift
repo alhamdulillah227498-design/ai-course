@@ -457,13 +457,26 @@ struct StudentSearchField: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
-        .background(AppTheme.searchFieldBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // Liquid Glass pill: header glass ke andar ek aur glass layer,
+        // focus par brand ring specular kinare ke upar aa jata hai.
+        .liquidGlass(
+            RoundedRectangle(cornerRadius: 24, style: .continuous),
+            tint: AppTheme.brandPrimary,
+            tintOpacity: isFocused ? 0.16 : 0.07,
+            shadowRadius: 10,
+            shadowY: 4,
+            shadowOpacity: 0.5
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(isFocused ? AppTheme.brandPrimary : AppTheme.border,
-                        lineWidth: 1)
+                .stroke(
+                    isFocused
+                        ? AppTheme.brandPrimary.opacity(0.65)
+                        : AppTheme.border,
+                    lineWidth: isFocused ? 1.2 : 1
+                )
         )
+        .animation(.easeInOut(duration: 0.2), value: isFocused)
     }
 }
 
@@ -720,8 +733,11 @@ struct StudentVideoPlayerView: View {
                         .frame(height: 240)
                         .background(Color.black)
                         .onAppear {
+                            AudioSessionManager.activatePlayback()
                             if player == nil {
                                 player = AVPlayer(url: url)
+                                player?.isMuted = false
+                                player?.volume = 1.0
                                 player?.play()
                             }
                         }

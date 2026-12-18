@@ -129,6 +129,14 @@ enum AppTheme {
     static let chipUnselectedBackground = Color(lightARGB: 0xB8FFFFFF, darkARGB: 0x351E2238)
     static let chipUnselectedBorder = Color(lightARGB: 0x206366F1, darkARGB: 0x25818CF8)
 
+    // MARK: Liquid Glass (iOS 16-safe approximation, native glass API nahi)
+    /// Glass ke upar halka brand tint — material blur ke saath milta hai.
+    static let glassBrandTint = Color(lightARGB: 0x146366F1, darkARGB: 0x1F818CF8)
+    /// Glass ki patli bright border (specular gradient ke neeche wali layer).
+    static let glassBorder = Color(lightARGB: 0x59FFFFFF, darkARGB: 0x33818CF8)
+    /// Dock/header ke neeche soft shadow rang (violet-tinted, pure black nahi).
+    static let glassShadow = Color(lightARGB: 0x2E4B0082, darkARGB: 0x66000000)
+
     // MARK: Material3 scheme (Theme.kt Light/DarkColorScheme)
     static let materialPrimary = Color(light: 0x6C63FF, dark: 0x8178FF)
     static let materialPrimaryContainer = Color(light: 0xECEBFF, dark: 0x2D235C)
@@ -261,6 +269,176 @@ enum AppTheme {
     /// (headline/subheadline) usse bade hain, ye sizes use karo.
     static func font(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
         .system(size: size, weight: weight)
+    }
+}
+
+// MARK: - Liquid Glass (iOS 16-safe: material + specular + inner glow)
+//
+// Native iOS 26/27 Liquid Glass API deployment target (iOS 16) par
+// available nahi hai, isliye wahi look in layers se banta hai:
+//   1. .ultraThinMaterial — peeche ka content blur hokar halka dikhta hai
+//   2. white tint gradient — upar zyada, neeche kam (frosted depth)
+//   3. brand tint gradient — halka violet rang glass ke andar
+//   4. inner glow — top edge ke andar soft safed roshni (blurred stroke)
+//   5. specular stroke — top edge par bright highlight, bottom par halki
+//      reflection, beech me lagbhag gayab (asli glass kinara aisa hi hota hai)
+//   6. soft violet-tinted shadow — sirf background shape par, text par nahi
+// Sab API iOS 15/16 ke hain (Material fill, gradient stroke, mask).
+
+/// Kisi bhi shape ke peeche liquid-glass background.
+/// Header (Rectangle), dock/pill/chip (Capsule), icon button (Circle)
+/// sab isi ko use karte hain taaki look ek jaisa rahe.
+struct LiquidGlassBackground<S: Shape>: View {
+    var shape: S
+    /// Glass ke andar ka rang (selected pill = selectedViolet).
+    var tint: Color = .clear
+    /// Tint kitna gehra: dock/header ~0.1, selected pill ~0.8.
+    var tintOpacity: Double = 0.12
+    var shadowRadius: CGFloat = 18
+    var shadowY: CGFloat = 8
+    var shadowOpacity: Double = 1.0
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var isDark: Bool { colorScheme == .dark }
+
+    var body: some View {
+        shape
+            .fill(.ultraThinMaterial)
+            .overlay {
+                // Frosted white depth: upar roshan, neeche saaf.
+                shape.fill(
+                    LinearGradient(
+                        stops: [
+                            Gradient.Stop(
+                                color: .white.opacity(isDark ? 0.14 : 0.38),
+                                location: 0
+                            ),
+                            Gradient.Stop(
+                                color: .white.opacity(isDark ? 0.05 : 0.14),
+                                location: 0.45
+                            ),
+                            Gradient.Stop(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            .overlay {
+                // Brand tint diagonal — glass ke andar halka violet.
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(tintOpacity),
+                            tint.opacity(tintOpacity * 0.72)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
+            .overlay {
+                // Inner glow: top kinare ke andar soft roshni.
+                // Blurred stroke ko shape se mask kiya hai taaki glow
+                // bahar na nikle; offset se roshni upar ki taraf rehti hai.
+                shape
+                    .stroke(Color.white.opacity(isDark ? 0.35 : 0.65),
+                            lineWidth: 10)
+                    .blur(radius: 8)
+                    .offset(y: 5)
+                    .mask { shape }
+            }
+            .overlay {
+                // Specular highlight border: upar bright, beech me halka,
+                // neeche halki reflection.
+                shape.stroke(
+                    LinearGradient(
+                        stops: [
+                            Gradient.Stop(
+                                color: .white.opacity(isDark ? 0.55 : 0.9),
+                                location: 0
+                            ),
+                            Gradient.Stop(
+                                color: .white.opacity(isDark ? 0.14 : 0.28),
+                                location: 0.35
+                            ),
+                            Gradient.Stop(
+                                color: AppTheme.glassBorder,
+                                location: 0.7
+                            ),
+                            Gradient.Stop(
+                                color: .white.opacity(isDark ? 0.22 : 0.45),
+                                location: 1
+                            )
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+            }
+            .shadow(
+                color: AppTheme.glassShadow.opacity(shadowOpacity),
+                radius: shadowRadius,
+                x: 0,
+                y: shadowY
+            )
+    }
+}
+
+extension View {
+    /// Content ke peeche liquid-glass shape (header bar, dock, pill...).
+    func liquidGlass<S: Shape>(
+        _ shape: S,
+        tint: Color = AppTheme.brandPrimary,
+        tintOpacity: Double = 0.10,
+        shadowRadius: CGFloat = 18,
+        shadowY: CGFloat = 8,
+        shadowOpacity: Double = 1.0
+    ) -> some View {
+        background {
+            LiquidGlassBackground(
+                shape: shape,
+                tint: tint,
+                tintOpacity: tintOpacity,
+                shadowRadius: shadowRadius,
+                shadowY: shadowY,
+                shadowOpacity: shadowOpacity
+            )
+        }
+    }
+
+    /// Floating capsule dock / selected pill / chip ke liye.
+    func liquidGlassCapsule(
+        tint: Color = AppTheme.brandPrimary,
+        tintOpacity: Double = 0.10,
+        shadowRadius: CGFloat = 18,
+        shadowY: CGFloat = 8,
+        shadowOpacity: Double = 1.0
+    ) -> some View {
+        liquidGlass(
+            Capsule(style: .continuous),
+            tint: tint,
+            tintOpacity: tintOpacity,
+            shadowRadius: shadowRadius,
+            shadowY: shadowY,
+            shadowOpacity: shadowOpacity
+        )
+    }
+
+    /// Header ke gol icon buttons (search/bell/theme/back) ke liye.
+    func liquidGlassCircle(
+        tint: Color = AppTheme.brandPrimary,
+        tintOpacity: Double = 0.08
+    ) -> some View {
+        liquidGlass(
+            Circle(),
+            tint: tint,
+            tintOpacity: tintOpacity,
+            shadowRadius: 8,
+            shadowY: 3,
+            shadowOpacity: 0.55
+        )
     }
 }
 

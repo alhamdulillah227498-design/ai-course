@@ -1,4 +1,49 @@
 import SwiftUI
+import UIKit
+
+// MARK: - Swipe-back enabler (custom back wali screens ke liye)
+//
+// Navigation bar hide karne se iOS interactive pop (edge swipe-back)
+// gesture bhi band kar deta hai — custom back button ke saath user
+// stuck feel karta hai (Prompts stuck bug ka ek root cause yahi tha).
+// Ye representable tab-root par lagta hai aur us NavigationStack ke
+// pop gesture ka delegate ban kar swipe-back wapas chalu karta hai,
+// sirf tab jab stack me ek se zyada screen ho (root par swipe band).
+// Har tab ka apna NavigationStack hai, isliye har tab root par lagana
+// padta hai (Home/Apps/Software/Profile/Prompt roots par laga hai).
+
+struct StudentSwipeBackEnabler: UIViewControllerRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIViewController,
+                                context: Context) {
+        DispatchQueue.main.async {
+            guard let navigation = controller.navigationController
+            else { return }
+            context.coordinator.navigationController = navigation
+            navigation.interactivePopGestureRecognizer?.delegate =
+                context.coordinator
+            navigation.interactivePopGestureRecognizer?.isEnabled = true
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        weak var navigationController: UINavigationController?
+
+        func gestureRecognizerShouldBegin(
+            _ gestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            (navigationController?.viewControllers.count ?? 0) > 1
+        }
+    }
+}
 
 // Prompt & Posts (Android WebView ka native version, audit §14):
 // black/white neutral design, brand purple bilkul nahi. Uppercase
@@ -23,6 +68,7 @@ struct PromptPostsView: View {
     var body: some View {
         NavigationStack {
             StudentPromptPostsListView()
+                .background(StudentSwipeBackEnabler())
         }
         .studentTheme()
     }
@@ -94,13 +140,18 @@ struct StudentPromptPostsListView: View {
             }
         }
         .background(PromptNeutral.bg)
-        .navigationBarHidden(true)
+        // Ek hi back: custom arrow (neeche). System nav bar + system
+        // back dono hide, warna do-do back/nav bar dikhte hain.
+        // Deprecated navigationBarHidden ki jagah toolbar API.
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .refreshable {
             await repository.refresh()
         }
     }
 
-    // Audit §14.1 native top bar.
+    // Audit §14.1 native top bar. Back hamesha visible (ScrollView ke
+    // bahar fixed hai) aur bada tap target hai taaki back miss na ho.
     private var nativeTopBar: some View {
         HStack(spacing: 8) {
             Button {
@@ -109,9 +160,11 @@ struct StudentPromptPostsListView: View {
                 Image(systemName: "arrow.left")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(PromptNeutral.text900)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Back")
             VStack(alignment: .leading, spacing: 1) {
                 Text("Prompt & Posts")
                     .font(.system(size: 17, weight: .bold))
@@ -127,18 +180,14 @@ struct StudentPromptPostsListView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 18))
                     .foregroundStyle(Color(hex: 0x71717A))
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x71717A))
-                    .frame(width: 38, height: 38)
-            }
-            .buttonStyle(.plain)
+            .accessibilityLabel("Refresh")
+            // Pehle yahan ek X (dismiss) button bhi tha — back arrow ke
+            // saath do-do back jaisa lagta tha, isliye hata diya.
+            // Ek hi back hai: upar wala arrow (+ edge swipe-back).
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -314,21 +363,32 @@ struct StudentPromptPostDetailView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "arrow.left")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(PromptNeutral.text900)
-                                .frame(width: 38, height: 38)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
+            VStack(spacing: 0) {
+                // Fixed top bar: pehle back button ScrollView ke andar
+                // tha, scroll karte hi back gayab ho jata tha aur nav
+                // bar hidden hone se swipe-back bhi band tha — user
+                // detail me stuck ho jata tha. Ab back hamesha dikhta
+                // hai, chahe kitna bhi scroll karo.
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(PromptNeutral.text900)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    Text(post.title.isEmpty
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.white)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(post.title.isEmpty
                          ? "UNTITLED POST" : post.title.uppercased())
                         .font(.system(size: 19, weight: .black))
                         .foregroundStyle(PromptNeutral.text900)
@@ -353,8 +413,9 @@ struct StudentPromptPostDetailView: View {
                         .padding(.top, 32)
                         .padding(.bottom, 16)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 100)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 100)
+                }
             }
             if showCopiedToast {
                 Text("Prompt copied to clipboard!")
@@ -369,7 +430,11 @@ struct StudentPromptPostDetailView: View {
             }
         }
         .background(PromptNeutral.bg)
-        .navigationBarHidden(true)
+        // Ek hi back: fixed top bar wala custom arrow. System nav
+        // bar/back hide; edge swipe-back root ke
+        // StudentSwipeBackEnabler se chalu rehta hai.
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
     }
 
     @ViewBuilder
@@ -382,7 +447,8 @@ struct StudentPromptPostDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case "image":
             StudentRemoteImage(urlString: block.content,
-                               systemFallback: "photo.fill")
+                               systemFallback: "photo.fill",
+                               contentMode: .fill)
                 .frame(maxWidth: .infinity)
                 .frame(height: 288)
                 .clipped()

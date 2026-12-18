@@ -46,6 +46,71 @@ enum StudentLocalStore {
         saveStringSet(set, "student_notif_cleared_ids")
     }
 
+    // MARK: - New-content detection (local notifications)
+    //
+    // Admin naya course/app/software/prompt/notification add ya update
+    // kare to refresh par pehchanna hai. Har kind ke liye last-seen
+    // [id: fingerprint] rakha jata hai. Fingerprint me sirf woh fields
+    // hain jo admin edit par badalte hain (views/opens jaise volatile
+    // counters nahi, warna har refresh par spam hoga).
+    // Pehli successful fetch par baseline set hota hai, notification
+    // nahi bheja jata — purane saare items ka spam rokne ke liye.
+
+    enum SeenContentKind: String {
+        case course
+        case app
+        case software
+        case prompt
+        case notification
+    }
+
+    private static func seenContentKey(_ kind: SeenContentKind) -> String {
+        "student_seen_content_\(kind.rawValue)"
+    }
+
+    /// nil = abhi tak baseline nahi bana (pehli baar).
+    static func seenContentFingerprints(
+        _ kind: SeenContentKind
+    ) -> [String: String]? {
+        defaults.dictionary(forKey: seenContentKey(kind)) as? [String: String]
+    }
+
+    static func saveSeenContentFingerprints(
+        _ kind: SeenContentKind,
+        _ fingerprints: [String: String]
+    ) {
+        defaults.set(fingerprints, forKey: seenContentKey(kind))
+    }
+
+    /// Current items ko last-seen se compare karta hai, naya state save
+    /// karta hai, aur naye (isNew) / badle hue ids (current order me)
+    /// return karta hai. Baseline na ho to sirf baseline set karke []
+    /// return karta hai (pehle launch par spam nahi).
+    static func detectNewContent(
+        _ kind: SeenContentKind,
+        current: [(id: String, fingerprint: String)]
+    ) -> [(id: String, isNew: Bool)] {
+        var currentMap: [String: String] = [:]
+        for item in current where !item.id.isEmpty {
+            currentMap[item.id] = item.fingerprint
+        }
+        guard let previous = seenContentFingerprints(kind) else {
+            saveSeenContentFingerprints(kind, currentMap)
+            return []
+        }
+        var changed: [(id: String, isNew: Bool)] = []
+        for item in current where !item.id.isEmpty {
+            if previous[item.id] != item.fingerprint,
+               !changed.contains(where: { $0.id == item.id }) {
+                changed.append((id: item.id, isNew: previous[item.id] == nil))
+            }
+        }
+        // Replace (union nahi): delete hua item dobara add ho to
+        // notification aaye, aur store bina wajah badhe nahi.
+        saveSeenContentFingerprints(kind, currentMap)
+        return changed
+    }
+
     // MARK: - Watched episodes (Mark Done)
 
     private static func watchedKey(courseId: String) -> String {

@@ -188,6 +188,11 @@ struct StudentAndroidCourseCard: View {
         StudentLocalStore.watchedEpisodeIds(courseId: course.id).count
     }
 
+    /// Admin ke selected free episodes (episode.isFree) ki ginti.
+    private var freeEpisodeCount: Int {
+        course.episodes.filter(\.isFree).count
+    }
+
     private var showProgress: Bool {
         (isOwned || watchedCount > 0) && course.totalEpisodes > 0
     }
@@ -280,6 +285,13 @@ struct StudentAndroidCourseCard: View {
                 Text("Validity : Lifetime")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(StudentAndroidUI.green16)
+                // Selected free episodes guest/non-purchased ko card par
+                // hi dikhen, taaki pata chale bina buy kiye kuch free hai.
+                if !isOwned && !course.isFree && freeEpisodeCount > 0 {
+                    Text("▶ \(freeEpisodeCount) free episode\(freeEpisodeCount == 1 ? "" : "s") available")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(StudentAndroidUI.green16)
+                }
                 Text("Full Course Lesson 1/\(course.totalEpisodes <= 1 ? 10 : course.totalEpisodes)")
                     .font(.system(size: 11))
                     .foregroundStyle(AppTheme.textSecondary)
@@ -480,6 +492,8 @@ struct StudentAndroidHighlightCard: View {
                 urlString: item.thumbnailUrl.isEmpty ? item.mediaUrl : item.thumbnailUrl,
                 systemFallback: "sparkles"
             )
+            .frame(width: width ?? 96, height: height)
+            .clipped()
             LinearGradient(
                 colors: [.black.opacity(0.2), .clear, .black.opacity(0.87)],
                 startPoint: .top, endPoint: .bottom
@@ -721,6 +735,8 @@ struct CoursesView: View {
     var body: some View {
         NavigationStack {
             StudentCoursesListView()
+                .toolbar(.hidden, for: .navigationBar)
+                .background(StudentSwipeBackEnabler())
         }
         .studentTheme()
     }
@@ -733,10 +749,25 @@ struct StudentCoursesListView: View {
     @Environment(\.studentShellSearch) private var shellSearch: String
     @State private var selectedCategory = "Recent"
 
+    /// Android StudentScreen Free filter: course free hai YA uske kuch
+    /// selected episodes free hain —
+    /// `(price == 0 || episodes.any { it.isFree }) && !isComingSoon`.
+    /// Pehle iOS sirf course.isFree (price <= 0) dekhta tha, isliye
+    /// free-episode wale paid courses Free chip me dikhte hi nahi the.
+    /// Android playable rule: selected free episode ya episode 1.
+    private func isFreeEpisode(_ episode: CourseEpisode) -> Bool {
+        episode.isFree || episode.episodeNumber == 1
+    }
+
+    private func hasFreeContent(_ course: Course) -> Bool {
+        !course.isComingSoon
+            && (course.isFree || course.episodes.contains { $0.isFree })
+    }
+
     private var categoryChips: [(name: String, count: Int)] {
         var chips: [(name: String, count: Int)] = [
             ("Recent", repository.courses.count),
-            ("Free", repository.courses.filter(\.isFree).count)
+            ("Free", repository.courses.filter { hasFreeContent($0) }.count)
         ]
         // COURSE + BOTH type categories (audit §4.2), phir course data ke
         // extra category naam jo categories table me nahi hain.
@@ -770,7 +801,7 @@ struct StudentCoursesListView: View {
     private var filteredCourses: [Course] {
         var result = repository.courses
         if selectedCategory == "Free" {
-            result = result.filter(\.isFree)
+            result = result.filter { hasFreeContent($0) }
         } else if selectedCategory != "Recent" {
             result = result.filter { matchesCategory($0, selectedCategory) }
         }
@@ -863,12 +894,16 @@ struct StudentCoursesListView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Text("Watch Now")
+                        // Free episode (selected free ya episode 1, Android
+                        // playable rule) par FREE label, warna Watch Now.
+                        Text(isFreeEpisode(match.episode) ? "FREE" : "Watch Now")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(StudentAndroidUI.violet)
+                            .background(isFreeEpisode(match.episode)
+                                        ? StudentAndroidUI.green16
+                                        : StudentAndroidUI.violet)
                             .clipShape(RoundedRectangle(cornerRadius: 8,
                                                         style: .continuous))
                     }

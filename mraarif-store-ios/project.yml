@@ -9,6 +9,27 @@ targets:
     platform: iOS
     sources:
       - MrAarifStore
+    # Info.plist alag file nahi hai: XcodeGen is spec se
+    # MrAarifStore/Info.plist generate karta hai (GENERATE_INFOPLIST_FILE
+    # ke INFOPLIST_KEY_* settings iske saath merge hote hain).
+    # LSApplicationQueriesSchemes bina canOpenURL hamesha false deta hai,
+    # isliye payment app chooser ke saare schemes yahan declared hain:
+    # upi (generic), phonepe, tez + gpay (Google Pay), paytmmp (Paytm),
+    # bhim (BHIM UPI).
+    info:
+      path: MrAarifStore/Info.plist
+      properties:
+        LSApplicationQueriesSchemes:
+          - upi
+          - phonepe
+          - tez
+          - gpay
+          - paytmmp
+          - bhim
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.mraarif.store.supabase.refresh
+        UIBackgroundModes:
+          - fetch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mraarif.store.supabase

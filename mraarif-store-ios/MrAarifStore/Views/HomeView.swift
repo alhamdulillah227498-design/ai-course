@@ -54,11 +54,18 @@ struct HomeView: View {
                 .padding(.bottom, 100)
             }
             .background(AppTheme.background)
-            .navigationBarHidden(true)
+            // Shell header hi Home ka header hai; system nav bar hide
+            // (warna do nav bar). Pushed screens apna ek custom back
+            // dikhati hain, edge swipe-back enabler se chalu rehta hai.
+            .toolbar(.hidden, for: .navigationBar)
+            .background(StudentSwipeBackEnabler())
             .refreshable {
                 await repository.refresh()
             }
-            .sheet(item: $selectedHighlight) { item in
+            // Sheet nahi, fullScreenCover: viewer Android dialog ki
+            // tarah pura screen leta hai, photo sahi fit hoti hai
+            // (sheet ke inset size me photo kata/offset lagta tha).
+            .fullScreenCover(item: $selectedHighlight) { item in
                 StudentHighlightViewer(highlights: sortedHighlights,
                                        startId: item.id)
             }
@@ -284,7 +291,7 @@ struct HomeView: View {
                             Button {
                                 selectedHighlight = item
                             } label: {
-                                StudentAndroidHighlightCard(item: item)
+                                HomeHighlightCard(item: item)
                             }
                             .buttonStyle(.plain)
                         }
@@ -749,6 +756,133 @@ struct HomeView: View {
     }
 }
 
+// MARK: - Highlight portrait card (Android 96x148, ContentScale.Crop)
+//
+// StudentAndroidHighlightCard (CoursesView.swift) me image par fixed
+// frame nahi tha — sirf bahari ZStack par frame+clipped tha. AsyncImage
+// ki aspectFill image apne asli aspect ke hisaab se frame se bahar
+// phailti thi, ZStack usi bade size ka ho jata tha aur badges/title
+// card se bahar chale jate the, photo kata/stretched lagta tha.
+// Yahan image ko khud exact card size ka frame + clipped milta hai
+// (Android Crop jaisa center-crop, frame pura bharta hai, stretch
+// nahi hota), aur overlay hamesha card ke andar rehta hai.
+
+struct HomeHighlightCard: View {
+    let item: HighlightItem
+    var width: CGFloat? = 96
+    var height: CGFloat = 148
+    var cornerRadius: CGFloat = 14
+    /// All Highlights grid variant: bottom pills "{n} views / {n} likes".
+    var allStyle: Bool = false
+
+    private var isLiked: Bool {
+        StudentLocalStore.likedHighlightIds().contains(item.id)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                StudentRemoteImage(
+                    urlString: item.thumbnailUrl.isEmpty
+                        ? item.mediaUrl : item.thumbnailUrl,
+                    systemFallback: "sparkles",
+                    contentMode: .fill
+                )
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                LinearGradient(
+                    colors: [.black.opacity(0.2), .clear,
+                             .black.opacity(0.87)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(width: geo.size.width, height: geo.size.height)
+                VStack {
+                    HStack(alignment: .top) {
+                        ZStack {
+                            Circle()
+                                .fill(Color(hex: 0x25D366))
+                                .frame(width: 22, height: 22)
+                            Image(systemName: item.isVideo
+                                  ? "play.fill" : "camera.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        Spacer()
+                        HStack(spacing: 3) {
+                            Image(systemName: "eye.fill")
+                                .font(.system(size: 10))
+                            Text(StudentFormat.compactCount(item.viewsCount))
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(Capsule())
+                    }
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title.isEmpty
+                             ? "Creator Highlight" : item.title)
+                            .font(.system(size: allStyle ? 12 : 11,
+                                          weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        if allStyle {
+                            HStack(spacing: 6) {
+                                statPill("\(StudentFormat.compactCount(item.viewsCount)) views")
+                                statPill("\(StudentFormat.compactCount(item.likesCount)) likes")
+                            }
+                        } else {
+                            HStack(spacing: 4) {
+                                Image(systemName: "eye.fill")
+                                    .font(.system(size: 9))
+                                Text(StudentFormat.compactCount(item.viewsCount))
+                                Text("•")
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(isLiked
+                                                     ? Color(hex: 0xE1306C)
+                                                     : .white)
+                                Text(StudentFormat.compactCount(item.likesCount))
+                            }
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(8)
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius,
+                                        style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius,
+                                 style: .continuous)
+                    .stroke(Color(hex: 0x25D366), lineWidth: 1.8)
+            )
+        }
+        .frame(width: width, height: height)
+        .frame(maxWidth: width == nil ? .infinity : nil)
+        .contentShape(Rectangle())
+    }
+
+    private func statPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.black.opacity(0.45))
+            .clipShape(Capsule())
+    }
+}
+
 // MARK: - All Highlights (audit §3.8: filter chips + 2-col portrait grid)
 
 struct StudentAllHighlightsView: View {
@@ -787,9 +921,11 @@ struct StudentAllHighlightsView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(AppTheme.textPrimary)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 14)
 
@@ -843,7 +979,7 @@ struct StudentAllHighlightsView: View {
                             Button {
                                 selectedHighlight = item
                             } label: {
-                                StudentAndroidHighlightCard(
+                                HomeHighlightCard(
                                     item: item, width: nil, height: 230,
                                     cornerRadius: 16, allStyle: true
                                 )
@@ -858,11 +994,14 @@ struct StudentAllHighlightsView: View {
             .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        .navigationBarTitleDisplayMode(.inline)
+        // Ek hi back: upar wala X (Android dialog jaisa). Pehle system
+        // nav bar/back bhi dikhta tha — do-do back ho jata tha.
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .refreshable {
             await repository.refresh()
         }
-        .sheet(item: $selectedHighlight) { item in
+        .fullScreenCover(item: $selectedHighlight) { item in
             StudentHighlightViewer(highlights: filteredHighlights,
                                    startId: item.id)
         }

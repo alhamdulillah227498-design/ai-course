@@ -81,6 +81,10 @@ struct StudentAppDetailView: View {
             }
         }
         .background(AppTheme.background)
+        // Shell header (Apps/Software title) upar float karta hai —
+        // detail ka apna top bar + title uske neeche se shuru ho,
+        // cover na ho. Profile se push hone par inset 0 milta hai.
+        .studentShellHeaderInset()
         .navigationBarHidden(true)
         .sheet(isPresented: $showPayment) {
             StudentPaymentSheetView(
@@ -967,22 +971,33 @@ struct StudentAppsListView: View {
         isSoftware ? repository.softwareApps : repository.regularApps
     }
 
-    private var categoryChips: [(name: String, count: Int)] {
-        var chips: [(name: String, count: Int)] = [
+    /// Android AppsCategoryBar exact order: Recent (count),
+    /// Free (count), phir dynamic categories bina count ke —
+    /// pehle admin categories (Apps mode me sirf APP type,
+    /// Software mode me sirf SOFTWARE type), phir apps/software
+    /// ke apne category naam, distinct order me. Admin category
+    /// me ek bhi item na ho tab bhi chip dikhta hai — pehle iOS
+    /// sirf maujooda/count > 0 wali categories dikhata tha,
+    /// isliye section gayab lagta tha. Recent/Free hamesha rehte
+    /// hain, chahe count 0 ho.
+    private var categoryChips: [(name: String, count: Int?)] {
+        var chips: [(name: String, count: Int?)] = [
             ("Recent", allApps.count),
             ("Free", allApps.filter { $0.isFree || $0.price <= 0 }.count)
         ]
-        let dbNames = repository.categories
-            .filter { $0.type == "APP" || $0.type == "SOFTWARE" || $0.type == "BOTH" }
+        let wantedType = isSoftware ? "SOFTWARE" : "APP"
+        let adminNames = repository.categories
+            .filter { $0.type.uppercased() == wantedType }
             .map(\.name)
-        let presentNames = Set(allApps.map(\.category)).filter { !$0.isEmpty }
-        let ordered = dbNames.filter { presentNames.contains($0) }
-            + presentNames.subtracting(dbNames).sorted()
-        for name in ordered {
-            let count = allApps.filter { $0.category == name }.count
-            if count > 0 {
-                chips.append((name, count))
+        var seen = Set<String>()
+        let ordered = (["ALL", "Free"] + adminNames + allApps.map(\.category))
+            .filter { name in
+                !name.trimmingCharacters(in: .whitespaces).isEmpty
+                    && seen.insert(name).inserted
             }
+            .filter { $0 != "Free" && $0 != "ALL" && $0 != "Recent" }
+        for name in ordered {
+            chips.append((name, nil))
         }
         return chips
     }
@@ -992,7 +1007,10 @@ struct StudentAppsListView: View {
         if selectedCategory == "Free" {
             result = result.filter { $0.isFree || $0.price <= 0 }
         } else if selectedCategory != "Recent" {
-            result = result.filter { $0.category == selectedCategory }
+            // Android: category equals ignoreCase.
+            result = result.filter {
+                $0.category.lowercased() == selectedCategory.lowercased()
+            }
         }
         let query = shellSearch.trimmingCharacters(in: .whitespaces).lowercased()
         if !query.isEmpty {
@@ -1018,16 +1036,25 @@ struct StudentAppsListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Title + search shell header deta hai; filtering
-            // shellSearch se hoti hai.
-            VStack(spacing: 10) {
-                StudentAndroidChips(categories: categoryChips,
-                                    selected: $selectedCategory,
-                                    reselectToRecent: true)
-            }
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-            .background(AppTheme.background)
+            // Sticky category bar (Android AppsCategoryBar) — hamesha
+            // dikhta hai, items khaali ho tab bhi Recent/Free rehte
+            // hain. Title + search shell header deta hai; filtering
+            // shellSearch se hoti hai. Android Apps me selected chip
+            // dobara tap karne par Recent par wapas nahi jata
+            // (Courses se alag), isliye reselectToRecent false hai.
+            StudentAndroidChips(categories: categoryChips,
+                                selected: $selectedCategory,
+                                reselectToRecent: false)
+                .padding(.vertical, 8)
+                .background(
+                    // Android: header ke 40% rang se transparent
+                    // tak fade, solid block nahi.
+                    LinearGradient(
+                        colors: [AppTheme.headerBottom, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -1066,6 +1093,10 @@ struct StudentAppsListView: View {
         .background(AppTheme.background)
         // navigationTitle nahi — shell header title deta hai.
         // Pushed (Home "All") par NavigationStack back button aayega.
+        // Category bar header ke neeche se shuru ho, isliye inset
+        // yahin andar lagta hai (bahar wala inset stack ke andar
+        // pahunchta nahi tha, chips header ke peeche chhup jate the).
+        .studentShellHeaderInset()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await repository.refresh()

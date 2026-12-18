@@ -14,8 +14,10 @@ struct SoftwareView: View {
     var body: some View {
         NavigationStack {
             StudentAppsListView(isSoftware: true)
-                // Shell header (back + "Software" title + search) hi is
-                // tab ka header hai; system nav bar root par hide,
+                // Shell header ("Software" title + search) hi is tab
+                // ka header hai; category bar uske neeche dikhe iske
+                // liye list view khud .studentShellHeaderInset()
+                // lagata hai. System nav bar root par hide,
                 // warna do-do nav bar/back dikhte hain. Detail apna ek
                 // custom back dikhata hai, edge swipe-back enabler se
                 // chalu rehta hai.

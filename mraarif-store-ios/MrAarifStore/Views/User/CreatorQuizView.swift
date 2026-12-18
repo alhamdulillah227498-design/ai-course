@@ -55,6 +55,9 @@ struct CreatorQuizView: View {
             }
         }
         .background(AppTheme.background)
+        // Shell header upar float karta hai — quiz top bar uske
+        // neeche se shuru ho. Profile se push hone par inset 0 hai.
+        .studentShellHeaderInset()
         .navigationBarHidden(true)
         .onDisappear {
             autoNextTask?.cancel()

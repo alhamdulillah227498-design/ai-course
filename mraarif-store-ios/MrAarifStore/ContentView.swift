@@ -25,6 +25,79 @@ private struct HeaderHeightKey: PreferenceKey {
     }
 }
 
+// MARK: - Shell header top inset (har screen ke andar apply hota hai)
+//
+// Pehle shell tabContent (saare NavigationStack ke BAHAR) par
+// safeAreaInset lagata tha — woh inset NavigationStack ke andar ke
+// root/pushed screens tak pahunchta hi nahi tha, isliye floating
+// header category chips aur detail title/top-bar ko cover kar raha
+// tha. Ab shell header ki height environment se deta hai aur har
+// screen (tab root + pushed detail) apne andar
+// .studentShellHeaderInset() lagati hai, taaki content header ke
+// neeche se shuru ho lekin scroll par glass ke peeche se guzre.
+// Profile tab par header nahi hai, isliye wahan value 0 milti hai —
+// Profile se push hui detail/list par koi khaali gap nahi aata.
+
+private struct StudentShellHeaderInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Floating shell header ki height (Profile tab par 0).
+    var studentShellHeaderInset: CGFloat {
+        get { self[StudentShellHeaderInsetKey.self] }
+        set { self[StudentShellHeaderInsetKey.self] = newValue }
+    }
+}
+
+private struct StudentShellHeaderInsetModifier: ViewModifier {
+    @Environment(\.studentShellHeaderInset) private var inset
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear
+                    .frame(height: inset)
+                    .allowsHitTesting(false)
+            }
+            // Search khulne/band hone aur tab badalne par content
+            // header ke saath smooth sarakta hai, jump nahi karta.
+            .animation(
+                .spring(response: 0.4, dampingFraction: 0.85),
+                value: inset
+            )
+    }
+}
+
+extension View {
+    /// Shell header ke neeche se content shuru karo (tab root aur
+    /// pushed detail dono par lagana hai).
+    func studentShellHeaderInset() -> some View {
+        modifier(StudentShellHeaderInsetModifier())
+    }
+}
+
+/// Notification deep-link se khulne wali detail (NotificationsView
+/// me NotificationDeepLinkCenter). Har tab ka apna NavigationStack
+/// hai aur tab views alag worker ke paas hain, isliye detail sahi
+/// tab ke upar fullScreenCover me khulti hai — back/dismiss par
+/// user usi sahi tab par wapas aata hai.
+private enum DeepLinkDestination: Identifiable {
+    case course(Course)
+    case app(StoreApp)
+    case prompt(PromptPost)
+    case support
+
+    var id: String {
+        switch self {
+        case .course(let course): return "course-\(course.id)"
+        case .app(let app): return "app-\(app.id)"
+        case .prompt(let post): return "prompt-\(post.id)"
+        case .support: return "support"
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var repository: StoreRepository
@@ -42,6 +115,11 @@ struct ContentView: View {
     @State private var searchQuery = ""
     @State private var showNotifications = false
     @State private var notificationRefreshToken = 0
+    /// Notification tap (banner ya in-app sheet) ka pending deep-link.
+    @ObservedObject private var notificationDeepLinks =
+        NotificationDeepLinkCenter.shared
+    @State private var deepLinkDestination: DeepLinkDestination?
+    @State private var deepLinkResolving = false
 
     var body: some View {
         Group {
@@ -69,14 +147,12 @@ struct ContentView: View {
     private var studentShell: some View {
         // Header + dock content ke UPAR float karte hain (VStack me nahi),
         // isliye scroll hota content dono glass ke peeche blur dikhta hai.
-        // safeAreaInset se scroll content ki shuruaat header ke neeche se
-        // hoti hai — text/buttons dhakte nahi, sirf scroll par peeche jate hain.
+        // Content ki shuruaat header ke neeche se ho, iske liye har
+        // screen apne andar .studentShellHeaderInset() lagati hai
+        // (upar modifier ka note dekho) — yahan bahar se safeAreaInset
+        // NavigationStack ke andar tak nahi pahunchta tha.
         tabContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Color.clear
-                    .frame(height: selectedTab == .profile ? 0 : headerHeight)
-            }
             .overlay(alignment: .top) {
                 if selectedTab != .profile {
                     header
@@ -104,6 +180,10 @@ struct ContentView: View {
                 StudentLiquidBackground()
                     .ignoresSafeArea()
             }
+            .environment(
+                \.studentShellHeaderInset,
+                selectedTab == .profile ? 0 : headerHeight
+            )
             .environment(\.studentShellSearch, searchExpanded ? searchQuery : "")
             .environment(\.studentSwitchTab) { tab in
                 switchTab(tab)
@@ -114,6 +194,30 @@ struct ContentView: View {
                 }
                 .presentationDetents([.large])
                 .studentTheme()
+            }
+            // Notification deep-link: sahi tab switch karke detail
+            // app ke andar kholo (external browser nahi).
+            .fullScreenCover(item: $deepLinkDestination) { destination in
+                NavigationStack {
+                    deepLinkDestinationView(destination)
+                }
+                // Cover shell header ko dhak deta hai, isliye detail
+                // ko header inset nahi chahiye (warna upar khaali
+                // gap aayega).
+                .environment(\.studentShellHeaderInset, 0)
+                .studentTheme()
+            }
+            .onChange(of: notificationDeepLinks.pending) { link in
+                if let link {
+                    handleNotificationDeepLink(link)
+                }
+            }
+            .onAppear {
+                // Cold launch: banner tap delegate ContentView se
+                // pehle fire ho gaya ho to pending yahan utha lo.
+                if let link = notificationDeepLinks.pending {
+                    handleNotificationDeepLink(link)
+                }
             }
             .studentTheme()
     }
@@ -146,6 +250,140 @@ struct ContentView: View {
         // sab ek hi animation me chalte hain.
         withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) {
             selectedTab = tab
+        }
+    }
+
+    // MARK: - Notification deep-link handling
+
+    @ViewBuilder
+    private func deepLinkDestinationView(
+        _ destination: DeepLinkDestination
+    ) -> some View {
+        switch destination {
+        case .course(let course):
+            StudentCourseDetailView(course: course)
+        case .app(let app):
+            StudentAppDetailView(app: app)
+        case .prompt(let post):
+            StudentPromptPostDetailView(post: post)
+        case .support:
+            SupportChatView()
+        }
+    }
+
+    /// Link ka item repository me mile to (detail, sahi tab).
+    private func deepLinkTarget(
+        for link: NotificationDeepLink
+    ) -> (destination: DeepLinkDestination, tab: StudentTab)? {
+        switch link {
+        case .course(let id):
+            guard let course = repository.courses.first(where: { $0.id == id })
+            else { return nil }
+            return (.course(course), .courses)
+        case .app(let id), .software(let id):
+            guard let app = repository.storeApps.first(where: { $0.id == id })
+            else { return nil }
+            // Tab item ki asal type se, link type galat ho tab bhi sahi.
+            return (.app(app), app.isSoftware ? .software : .apps)
+        case .prompt(let id):
+            guard let post = repository.promptPosts.first(where: { $0.id == id })
+            else { return nil }
+            return (.prompt(post), .home)
+        case .support:
+            return (.support, .profile)
+        case .notifications, .home:
+            return nil
+        }
+    }
+
+    /// Item na mile (delete ho gaya) to relevant tab ki list.
+    private func deepLinkFallbackTab(
+        for link: NotificationDeepLink
+    ) -> StudentTab {
+        switch link {
+        case .course: return .courses
+        case .app: return .apps
+        case .software: return .software
+        case .support: return .profile
+        case .prompt, .notifications, .home: return .home
+        }
+    }
+
+    private func handleNotificationDeepLink(_ link: NotificationDeepLink) {
+        switch link {
+        case .home:
+            notificationDeepLinks.consume(link)
+            showNotifications = false
+            deepLinkDestination = nil
+            switchTab(.home)
+        case .notifications:
+            notificationDeepLinks.consume(link)
+            switchTab(.home)
+            if deepLinkDestination != nil {
+                deepLinkDestination = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    showNotifications = true
+                }
+            } else {
+                showNotifications = true
+            }
+        case .course, .app, .software, .prompt, .support:
+            if let target = deepLinkTarget(for: link) {
+                presentDeepLink(target.destination, tab: target.tab, link: link)
+            } else {
+                // Data abhi load nahi hua ho sakta hai (cold launch)
+                // ya item delete ho chuka hai — ek refresh karke
+                // phir faisla karo, seedha fallback mat maro.
+                resolveDeepLinkAfterRefresh(link)
+            }
+        }
+    }
+
+    private func presentDeepLink(_ destination: DeepLinkDestination,
+                                 tab: StudentTab,
+                                 link: NotificationDeepLink) {
+        let sheetWasOpen = showNotifications
+        let coverWasOpen = deepLinkDestination != nil
+        notificationDeepLinks.consume(link)
+        showNotifications = false
+        switchTab(tab)
+        if coverWasOpen {
+            deepLinkDestination = nil
+        }
+        if sheetWasOpen || coverWasOpen {
+            // Dismiss animation khatam hone do, warna presentation
+            // takra kar detail khulti hi nahi.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                deepLinkDestination = destination
+            }
+        } else {
+            deepLinkDestination = destination
+        }
+    }
+
+    private func resolveDeepLinkAfterRefresh(_ link: NotificationDeepLink) {
+        guard !deepLinkResolving else { return }
+        deepLinkResolving = true
+        Task { @MainActor in
+            await repository.refresh()
+            // Refresh pehle se chal raha tha to uske khatam hone ka
+            // intezaar karo (zyada se zyada ~15 second).
+            var waited = 0
+            while repository.isRefreshing && waited < 50 {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                waited += 1
+            }
+            deepLinkResolving = false
+            guard notificationDeepLinks.pending == link else { return }
+            if let target = deepLinkTarget(for: link) {
+                presentDeepLink(target.destination, tab: target.tab, link: link)
+            } else {
+                // Item sach me nahi hai (delete/offline): relevant
+                // tab ki list par le jao, crash/browser nahi.
+                notificationDeepLinks.consume(link)
+                showNotifications = false
+                switchTab(deepLinkFallbackTab(for: link))
+            }
         }
     }
 
@@ -190,13 +428,15 @@ struct ContentView: View {
         .background {
             // Frosted material + specular kinara + soft shadow.
             // Status bar tak glass jaye isliye top safe area ignore.
+            // Transparent frosted glass — solid purple fill nahi,
+            // sirf material blur + halki si brand jhalak (0.03).
             LiquidGlassBackground(
                 shape: Rectangle(),
                 tint: AppTheme.brandPrimary,
-                tintOpacity: 0.07,
+                tintOpacity: 0.03,
                 shadowRadius: 16,
                 shadowY: 6,
-                shadowOpacity: 0.7
+                shadowOpacity: 0.55
             )
             .ignoresSafeArea(edges: .top)
         }
@@ -206,8 +446,8 @@ struct ContentView: View {
             LinearGradient(
                 colors: [
                     .clear,
-                    Color.white.opacity(0.55),
-                    AppTheme.brandPrimary.opacity(0.25),
+                    Color.white.opacity(0.65),
+                    Color.white.opacity(0.18),
                     .clear
                 ],
                 startPoint: .leading,
@@ -252,8 +492,8 @@ struct ContentView: View {
                     .font(.system(size: 22))
                     .foregroundStyle(AppTheme.brandPrimary)
                     .frame(width: 38, height: 38)
-                    .liquidGlassCircle(tint: AppTheme.selectedViolet,
-                                       tintOpacity: 0.18)
+                    .liquidGlassCircle(tint: AppTheme.brandPrimary,
+                                       tintOpacity: 0.10)
             }
             .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
             .padding(.leading, 4)
@@ -306,9 +546,8 @@ struct ContentView: View {
                 .foregroundStyle(AppTheme.textPrimary)
                 .frame(width: 38, height: 38)
                 .liquidGlassCircle(
-                    tint: searchExpanded
-                        ? AppTheme.selectedViolet : AppTheme.brandPrimary,
-                    tintOpacity: searchExpanded ? 0.22 : 0.08
+                    tint: AppTheme.brandPrimary,
+                    tintOpacity: searchExpanded ? 0.14 : 0.05
                 )
                 .frame(width: 42, height: 42)
         }
@@ -381,14 +620,17 @@ struct ContentView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        // Floating Liquid Glass capsule: peeche scroll hota content
-        // material se blur dikhta hai, top kinare par specular highlight,
-        // andar halka brand tint + soft shadow (iOS glass dock jaisa).
+        // Floating Liquid Glass capsule: transparent frosted glass,
+        // koi solid purple fill nahi — peeche scroll hota content
+        // material se blur dikhta hai, top kinare par specular
+        // highlight, andar bas naam-matra brand jhalak (0.03) +
+        // neutral soft shadow (iOS 27 glass dock jaisa).
         .liquidGlassCapsule(
             tint: AppTheme.brandPrimary,
-            tintOpacity: 0.10,
+            tintOpacity: 0.03,
             shadowRadius: 22,
-            shadowY: 10
+            shadowY: 10,
+            shadowOpacity: 0.8
         )
         .animation(
             .spring(response: 0.45, dampingFraction: 0.78),
@@ -402,52 +644,25 @@ struct ContentView: View {
             switchTab(item.tab)
         } label: {
             HStack(spacing: 6) {
-                ZStack {
-                    if isSelected {
-                        // Safed glass gola: upar chamak, neeche halka violet.
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        .white,
-                                        Color.white.opacity(0.82)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 34, height: 34)
-                            .overlay(
-                                Circle().stroke(
-                                    Color.white.opacity(0.7),
-                                    lineWidth: 0.8
-                                )
-                            )
-                            .shadow(
-                                color: AppTheme.selectedViolet.opacity(0.35),
-                                radius: 5,
-                                x: 0,
-                                y: 2
-                            )
-                            .transition(.scale(scale: 0.6)
-                                .combined(with: .opacity))
-                    }
-                    Image(systemName: item.systemImage)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(
-                            isSelected
-                                ? AppTheme.selectedViolet
-                                : AppTheme.dockUnselected
-                        )
-                        .scaleEffect(isSelected ? 1.05 : 1)
-                }
-                .frame(width: 34, height: 34)
+                // Solid safed gola hata diya — selected icon seedha
+                // glass pill ke andar brand rang me dikhta hai.
+                Image(systemName: item.systemImage)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(
+                        isSelected
+                            ? AppTheme.materialPrimary
+                            : AppTheme.dockUnselected
+                    )
+                    .scaleEffect(isSelected ? 1.05 : 1)
+                    .frame(width: 34, height: 34)
 
                 if isSelected {
                     Text(item.label)
                         .font(.system(size: 12.5, weight: .bold))
                         .tracking(-0.2)
-                        .foregroundStyle(.white)
+                        // Glass pill halka hai, isliye label safed
+                        // nahi — primary text rang (dark me safed).
+                        .foregroundStyle(AppTheme.textPrimary)
                         .lineLimit(1)
                         .fixedSize()
                         .transition(
@@ -464,17 +679,19 @@ struct ContentView: View {
             )
             .background {
                 if isSelected {
-                    // Glassy violet pill: material ke upar gehra brand tint,
-                    // specular kinara + inner glow LiquidGlassBackground se.
+                    // Glassy selected pill: solid purple fill NAHI —
+                    // dock glass ke upar ek aur halki frosted layer
+                    // (halka brand tint 0.16) + specular kinara +
+                    // inner glow, iOS 27 selected tab jaisa.
                     // matchedGeometry se pill ek tab se doosre tab tak
                     // liquid ki tarah morph hokar jaata hai.
                     LiquidGlassBackground(
                         shape: Capsule(style: .continuous),
-                        tint: AppTheme.selectedViolet,
-                        tintOpacity: 0.82,
-                        shadowRadius: 12,
-                        shadowY: 5,
-                        shadowOpacity: 0.8
+                        tint: AppTheme.brandPrimary,
+                        tintOpacity: 0.16,
+                        shadowRadius: 10,
+                        shadowY: 4,
+                        shadowOpacity: 0.45
                     )
                     .matchedGeometryEffect(
                         id: "dockSelectedPill",

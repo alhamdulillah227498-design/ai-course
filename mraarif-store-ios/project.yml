@@ -9,6 +9,11 @@ targets:
     platform: iOS
     sources:
       - MrAarifStore
+      # App icon asset catalog (AppIcon.appiconset). Icon PNG repo me
+      # binary push nahi hota: workflow AppIcon-1024.png.b64 ko decode
+      # karke Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png banata
+      # hai build se pehle.
+      - Assets.xcassets
     # Info.plist alag file nahi hai: XcodeGen is spec se
     # MrAarifStore/Info.plist generate karta hai (GENERATE_INFOPLIST_FILE
     # ke INFOPLIST_KEY_* settings iske saath merge hote hain).
@@ -30,10 +35,14 @@ targets:
           - com.mraarif.store.supabase.refresh
         UIBackgroundModes:
           - fetch
+          # audio: episode PiP / background playback ke liye zaroori
+          # hai (AVPictureInPictureController + .playback session).
+          - audio
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mraarif.store.supabase
         PRODUCT_NAME: MrAarifStore
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "MrAarif Store"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

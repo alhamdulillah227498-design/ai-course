@@ -134,8 +134,9 @@ enum AppTheme {
     static let glassBrandTint = Color(lightARGB: 0x146366F1, darkARGB: 0x1F818CF8)
     /// Glass ki patli bright border (specular gradient ke neeche wali layer).
     static let glassBorder = Color(lightARGB: 0x59FFFFFF, darkARGB: 0x33818CF8)
-    /// Dock/header ke neeche soft shadow rang (violet-tinted, pure black nahi).
-    static let glassShadow = Color(lightARGB: 0x2E4B0082, darkARGB: 0x66000000)
+    /// Dock/header ke neeche soft shadow rang — neutral kala, violet
+    /// tint nahi (purple footer wali feeling yahin se bhi aati thi).
+    static let glassShadow = Color(lightARGB: 0x24000000, darkARGB: 0x66000000)
 
     // MARK: Material3 scheme (Theme.kt Light/DarkColorScheme)
     static let materialPrimary = Color(light: 0x6C63FF, dark: 0x8178FF)
@@ -275,14 +276,16 @@ enum AppTheme {
 // MARK: - Liquid Glass (iOS 16-safe: material + specular + inner glow)
 //
 // Native iOS 26/27 Liquid Glass API deployment target (iOS 16) par
-// available nahi hai, isliye wahi look in layers se banta hai:
-//   1. .ultraThinMaterial — peeche ka content blur hokar halka dikhta hai
-//   2. white tint gradient — upar zyada, neeche kam (frosted depth)
-//   3. brand tint gradient — halka violet rang glass ke andar
-//   4. inner glow — top edge ke andar soft safed roshni (blurred stroke)
-//   5. specular stroke — top edge par bright highlight, bottom par halki
+// available nahi hai, isliye wahi transparent frosted look in layers
+// se banta hai (koi solid purple fill nahi, tint sirf halki jhalak):
+//   1. .ultraThinMaterial — peeche ka content blur hokar dikhta hai
+//   2. white frost gradient — upar halka zyada, neeche saaf (depth)
+//   3. diagonal sheen — top-leading se aati roshni ki jhalak
+//   4. tint gradient — caller ka halka rang glass ke andar
+//   5. inner glow — top edge ke andar soft safed roshni (blurred stroke)
+//   6. specular stroke — top edge par bright highlight, bottom par halki
 //      reflection, beech me lagbhag gayab (asli glass kinara aisa hi hota hai)
-//   6. soft violet-tinted shadow — sirf background shape par, text par nahi
+//   7. neutral soft shadow — sirf background shape par, text par nahi
 // Sab API iOS 15/16 ke hain (Material fill, gradient stroke, mask).
 
 /// Kisi bhi shape ke peeche liquid-glass background.
@@ -290,9 +293,9 @@ enum AppTheme {
 /// sab isi ko use karte hain taaki look ek jaisa rahe.
 struct LiquidGlassBackground<S: Shape>: View {
     var shape: S
-    /// Glass ke andar ka rang (selected pill = selectedViolet).
+    /// Glass ke andar ka rang (halki jhalak ke liye, solid fill nahi).
     var tint: Color = .clear
-    /// Tint kitna gehra: dock/header ~0.1, selected pill ~0.8.
+    /// Tint kitna gehra: dock/header ~0.03, selected tab pill ~0.16.
     var tintOpacity: Double = 0.12
     var shadowRadius: CGFloat = 18
     var shadowY: CGFloat = 8
@@ -305,19 +308,26 @@ struct LiquidGlassBackground<S: Shape>: View {
         shape
             .fill(.ultraThinMaterial)
             .overlay {
-                // Frosted white depth: upar roshan, neeche saaf.
+                // Frosted white depth: upar halka roshan, neeche
+                // saaf taaki peeche ka content dikhe (milky nahi).
                 shape.fill(
                     LinearGradient(
                         stops: [
                             Gradient.Stop(
-                                color: .white.opacity(isDark ? 0.14 : 0.38),
+                                color: .white.opacity(isDark ? 0.10 : 0.24),
                                 location: 0
                             ),
                             Gradient.Stop(
-                                color: .white.opacity(isDark ? 0.05 : 0.14),
+                                color: .white.opacity(isDark ? 0.03 : 0.08),
                                 location: 0.45
                             ),
-                            Gradient.Stop(color: .clear, location: 1)
+                            Gradient.Stop(color: .clear, location: 0.8),
+                            // Neeche halki gehrai — glass ki motai
+                            // ka ehsaas (refraction jaisa).
+                            Gradient.Stop(
+                                color: .black.opacity(isDark ? 0.10 : 0.04),
+                                location: 1
+                            )
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -325,12 +335,28 @@ struct LiquidGlassBackground<S: Shape>: View {
                 )
             }
             .overlay {
-                // Brand tint diagonal — glass ke andar halka violet.
+                // Diagonal sheen: upar-left se padti roshni.
+                shape.fill(
+                    LinearGradient(
+                        stops: [
+                            Gradient.Stop(
+                                color: .white.opacity(isDark ? 0.10 : 0.16),
+                                location: 0
+                            ),
+                            Gradient.Stop(color: .clear, location: 0.45)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
+            .overlay {
+                // Tint diagonal — glass ke andar halki jhalak.
                 shape.fill(
                     LinearGradient(
                         colors: [
                             tint.opacity(tintOpacity),
-                            tint.opacity(tintOpacity * 0.72)
+                            tint.opacity(tintOpacity * 0.6)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -342,7 +368,7 @@ struct LiquidGlassBackground<S: Shape>: View {
                 // Blurred stroke ko shape se mask kiya hai taaki glow
                 // bahar na nikle; offset se roshni upar ki taraf rehti hai.
                 shape
-                    .stroke(Color.white.opacity(isDark ? 0.35 : 0.65),
+                    .stroke(Color.white.opacity(isDark ? 0.40 : 0.70),
                             lineWidth: 10)
                     .blur(radius: 8)
                     .offset(y: 5)
@@ -355,11 +381,11 @@ struct LiquidGlassBackground<S: Shape>: View {
                     LinearGradient(
                         stops: [
                             Gradient.Stop(
-                                color: .white.opacity(isDark ? 0.55 : 0.9),
+                                color: .white.opacity(isDark ? 0.65 : 0.95),
                                 location: 0
                             ),
                             Gradient.Stop(
-                                color: .white.opacity(isDark ? 0.14 : 0.28),
+                                color: .white.opacity(isDark ? 0.12 : 0.22),
                                 location: 0.35
                             ),
                             Gradient.Stop(
@@ -367,7 +393,7 @@ struct LiquidGlassBackground<S: Shape>: View {
                                 location: 0.7
                             ),
                             Gradient.Stop(
-                                color: .white.opacity(isDark ? 0.22 : 0.45),
+                                color: .white.opacity(isDark ? 0.28 : 0.50),
                                 location: 1
                             )
                         ],

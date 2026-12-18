@@ -119,6 +119,10 @@ struct StudentCourseDetailView: View {
             .padding(.bottom, 100)
         }
         .background(AppTheme.background)
+        // Shell header (Course title) upar float karta hai — detail
+        // ka top row + course title uske neeche se shuru ho, cover
+        // na ho. Profile se push hone par inset 0 milta hai.
+        .studentShellHeaderInset()
         .navigationBarHidden(true)
         .sheet(isPresented: $showPayment) {
             StudentPaymentSheetView(
@@ -200,7 +204,10 @@ struct StudentCourseDetailView: View {
             AudioSessionManager.activatePlayback()
         }
         .onDisappear {
-            inlinePlayer?.pause()
+            // Pause yahan mat karo: EpisodeVideoPlayerView ka
+            // onDisappear playing episode ko PiP me bhejta hai, warna
+            // pause karta hai. Yahan pause karne se PiP trigger miss
+            // ho jata (parent ka onDisappear pehle chal sakta hai).
         }
     }
 
@@ -209,7 +216,7 @@ struct StudentCourseDetailView: View {
     private var topRow: some View {
         HStack {
             Button {
-                dismiss()
+                backOrClose()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.left")
@@ -224,7 +231,7 @@ struct StudentCourseDetailView: View {
             .buttonStyle(.plain)
             Spacer()
             Button {
-                dismiss()
+                backOrClose()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 20, weight: .semibold))
@@ -302,8 +309,11 @@ struct StudentCourseDetailView: View {
                                systemFallback: "play.rectangle.fill")
             if let episode = selectedEpisode, canWatch(episode),
                StudentFormat.isDirectVideo(episode.videoUrl),
-               inlinePlayer != nil {
-                VideoPlayer(player: inlinePlayer)
+               let inlinePlayer {
+                // AVPlayerLayer + PiP + capture protection wala player
+                // (EpisodeVideoPlayerView.swift). Back karne par
+                // playing episode PiP me chalta rehta hai.
+                EpisodeVideoPlayerView(player: inlinePlayer)
             } else if let episode = selectedEpisode, !canWatch(episode) {
                 Color.black.opacity(0.53)
                 VStack(spacing: 6) {
@@ -851,6 +861,16 @@ struct StudentCourseDetailView: View {
                 lockedMessage = "Unlock all episodes by purchasing full course"
             }
         }
+    }
+
+    /// Android handleBackOrClose jaisa: episode play ho raha hai to
+    /// Back/Close par floating (iOS: Picture-in-Picture) me chalta
+    /// rahe. Dismiss se PEHLE PiP start karo, jab player layer abhi
+    /// screen par hai — baad me layer hat jane se PiP possible nahi
+    /// rehta. Paused hai to kuch nahi hoga, video band ho jayega.
+    private func backOrClose() {
+        EpisodePiPManager.shared.startPiPIfPlaying()
+        dismiss()
     }
 
     private func play(_ episode: CourseEpisode) {

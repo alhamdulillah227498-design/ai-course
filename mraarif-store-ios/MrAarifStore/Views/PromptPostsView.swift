@@ -140,6 +140,9 @@ struct StudentPromptPostsListView: View {
             }
         }
         .background(PromptNeutral.bg)
+        // Shell header upar float karta hai — apna top bar uske
+        // neeche se shuru ho, cover na ho.
+        .studentShellHeaderInset()
         // Ek hi back: custom arrow (neeche). System nav bar + system
         // back dono hide, warna do-do back/nav bar dikhte hain.
         // Deprecated navigationBarHidden ki jagah toolbar API.
@@ -430,6 +433,9 @@ struct StudentPromptPostDetailView: View {
             }
         }
         .background(PromptNeutral.bg)
+        // Shell header upar float karta hai — fixed top bar + post
+        // title uske neeche se shuru ho, cover na ho.
+        .studentShellHeaderInset()
         // Ek hi back: fixed top bar wala custom arrow. System nav
         // bar/back hide; edge swipe-back root ke
         // StudentSwipeBackEnabler se chalu rehta hai.

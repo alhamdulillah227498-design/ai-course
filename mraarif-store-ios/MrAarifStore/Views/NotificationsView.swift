@@ -43,6 +43,158 @@ enum StudentNotificationFilter {
     }
 }
 
+// MARK: - Notification deep-link (app ke andar navigation)
+//
+// Notification ka `link` field do tarah ka hota hai:
+//  - Internal: "course_<id>" / "app_<id>" / "software_<id>" /
+//    "prompt_<id>" / "student_support" (AdminRepositoryExtensions
+//    yahi format likhta hai). Ye app ke ANDAR usi item ki detail
+//    kholna chahiye — pehle sheet ise StudentFormat.url se
+//    "https://course_<id>" bana kar external browser khol deti thi,
+//    wahi bug tha.
+//  - External: admin ka custom action link / live session link
+//    (http/https ya bare domain). Sirf yahi browser me khulta hai.
+//
+// Local notification banner aur in-app sheet dono tap par yahan
+// NotificationDeepLinkCenter me pending link daalte hain;
+// ContentView use sun kar sahi tab + detail kholta hai. Item
+// delete ho chuka ho to ContentView relevant tab par le jata hai,
+// crash/external browser nahi.
+
+enum NotificationDeepLink: Equatable {
+    case course(id: String)
+    case app(id: String)
+    case software(id: String)
+    case prompt(id: String)
+    case support
+    case notifications
+    case home
+
+    /// UNMutableNotificationContent.userInfo ke liye type string.
+    var itemType: String {
+        switch self {
+        case .course: return "course"
+        case .app: return "app"
+        case .software: return "software"
+        case .prompt: return "prompt"
+        case .support: return "support"
+        case .notifications: return "notifications"
+        case .home: return "home"
+        }
+    }
+
+    var itemId: String {
+        switch self {
+        case .course(let id), .app(let id),
+             .software(let id), .prompt(let id):
+            return id
+        case .support, .notifications, .home:
+            return ""
+        }
+    }
+
+    init?(itemType: String, itemId: String) {
+        switch itemType.lowercased() {
+        case "course" where !itemId.isEmpty: self = .course(id: itemId)
+        case "app" where !itemId.isEmpty: self = .app(id: itemId)
+        case "software" where !itemId.isEmpty: self = .software(id: itemId)
+        case "prompt" where !itemId.isEmpty: self = .prompt(id: itemId)
+        case "support": self = .support
+        case "notifications": self = .notifications
+        case "home": self = .home
+        default: return nil
+        }
+    }
+
+    /// notifications table ke `link` field se internal deep-link.
+    /// Sirf pehla prefix strip hota hai — id khud "course_xxx" ho
+    /// sakta hai (link "course_course_xxx" banta hai), woh id hi hai.
+    static func parse(link: String) -> NotificationDeepLink? {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        switch lower {
+        case "student_support", "support", "support_chat":
+            return .support
+        case "notifications", "notification":
+            return .notifications
+        case "home":
+            return .home
+        default:
+            break
+        }
+        // Lambe prefix pehle (prompt_post_ , prompt_ se pehle).
+        let prefixes: [(String, (String) -> NotificationDeepLink)] = [
+            ("prompt_post_", { .prompt(id: $0) }),
+            ("promptpost_", { .prompt(id: $0) }),
+            ("software_", { .software(id: $0) }),
+            ("course_", { .course(id: $0) }),
+            ("prompt_", { .prompt(id: $0) }),
+            ("app_", { .app(id: $0) }),
+            ("software:", { .software(id: $0) }),
+            ("course:", { .course(id: $0) }),
+            ("prompt:", { .prompt(id: $0) }),
+            ("app:", { .app(id: $0) }),
+            ("software/", { .software(id: $0) }),
+            ("course/", { .course(id: $0) }),
+            ("prompt/", { .prompt(id: $0) }),
+            ("app/", { .app(id: $0) })
+        ]
+        for (prefix, make) in prefixes where lower.hasPrefix(prefix) {
+            let id = String(trimmed.dropFirst(prefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return id.isEmpty ? nil : make(id)
+        }
+        return nil
+    }
+
+    /// Sirf sach-much external link (admin custom / live session):
+    /// http/https, ya bare domain jisme admin ne scheme nahi likha.
+    /// Internal "course_<id>" type link yahan kabhi nahi aata.
+    static func externalURL(link: String) -> URL? {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, parse(link: trimmed) == nil,
+              !trimmed.contains(" ")
+        else { return nil }
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            return url
+        }
+        // Bare domain ("youtube.com/...") — purana behavior rakho.
+        if trimmed.contains(".") {
+            return URL(string: "https://" + trimmed)
+        }
+        return nil
+    }
+}
+
+/// Shared deep-link state: banner delegate / in-app sheet yahan
+/// pending link rakhta hai, ContentView sun kar navigate karta hai.
+/// Cold launch par delegate ContentView se pehle fire ho jaye to
+/// pending bana rehta hai, ContentView onAppear par utha leta hai.
+final class NotificationDeepLinkCenter: ObservableObject {
+    static let shared = NotificationDeepLinkCenter()
+
+    @Published private(set) var pending: NotificationDeepLink?
+
+    private init() {}
+
+    func open(_ link: NotificationDeepLink) {
+        if Thread.isMainThread {
+            pending = link
+        } else {
+            DispatchQueue.main.async { self.pending = link }
+        }
+    }
+
+    func consume(_ link: NotificationDeepLink) {
+        if pending == link {
+            pending = nil
+        }
+    }
+}
+
 struct NotificationsView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
@@ -159,10 +311,21 @@ struct NotificationsView: View {
         HStack(alignment: .top, spacing: 12) {
             Button {
                 StudentLocalStore.markNotificationRead(item.id)
-                if let url = StudentFormat.url(item.link) {
+                if let deepLink = NotificationDeepLink.parse(link: item.link) {
+                    // Internal item: sheet band karke app ke andar
+                    // wahi detail kholo, external browser kabhi nahi.
+                    // Sheet dismiss animation ke baad post karo warna
+                    // ContentView ka presentation takra sakta hai.
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        NotificationDeepLinkCenter.shared.open(deepLink)
+                    }
+                } else if let url = NotificationDeepLink.externalURL(link: item.link) {
+                    // Sirf admin ka external action/live link browser me.
                     openURL(url)
                     dismiss()
                 }
+                // Link khali/unknown ho to sheet me hi raho (graceful).
             } label: {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack {
@@ -181,7 +344,8 @@ struct NotificationsView: View {
                         Text(StudentFormat.timeAgo(millis: item.timestamp))
                             .font(.system(size: 11))
                             .foregroundStyle(AppTheme.textSecondary)
-                        if !item.link.isEmpty {
+                        if NotificationDeepLink.parse(link: item.link) != nil
+                            || NotificationDeepLink.externalURL(link: item.link) != nil {
                             HStack(spacing: 4) {
                                 Text("Tap to Open")
                                     .font(.system(size: 12, weight: .bold))
@@ -238,15 +402,33 @@ enum LocalNotificationCenter {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    /// Banner tap par app ke andar wahi item khulne ke liye
+    /// userInfo me itemType + itemId rakho. `deepLink` na diya ho
+    /// to `link` field se parse kar lo ("course_<id>" type);
+    /// external link alag se rakho taaki delegate sirf use browser
+    /// me khole. `notificationId` ho to tap par woh in-app
+    /// notification read mark ho jata hai.
     static func post(identifier: String, title: String, body: String,
-                     link: String = "") {
+                     link: String = "",
+                     deepLink: NotificationDeepLink? = nil,
+                     notificationId: String = "") {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
-        if !link.isEmpty {
-            content.userInfo = ["link": link]
+        var userInfo: [String: String] = [:]
+        if let resolved = deepLink ?? NotificationDeepLink.parse(link: link) {
+            userInfo["itemType"] = resolved.itemType
+            if !resolved.itemId.isEmpty {
+                userInfo["itemId"] = resolved.itemId
+            }
+        } else if NotificationDeepLink.externalURL(link: link) != nil {
+            userInfo["link"] = link
         }
+        if !notificationId.isEmpty {
+            userInfo["notificationId"] = notificationId
+        }
+        content.userInfo = userInfo
         // trigger nil = turant deliver karo.
         let request = UNNotificationRequest(
             identifier: identifier, content: content, trigger: nil
@@ -269,16 +451,36 @@ private final class LocalNotificationDelegate: NSObject,
         completionHandler([.banner, .list, .sound, .badge])
     }
 
+    // Banner tap: jis item ka notification hai wahi app ke ANDAR
+    // kholo (ContentView NotificationDeepLinkCenter sunta hai).
+    // External browser sirf tab jab link sach me external ho
+    // (admin custom/live link). Kuch samajh na aaye to home —
+    // purane delivered notifications jinke userInfo me sirf raw
+    // "link": "course_<id>" hai, woh bhi parse ho jate hain.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let link = response.notification.request.content
-            .userInfo["link"] as? String,
-           let url = URL(string: link),
-           url.scheme == "http" || url.scheme == "https" {
+        let userInfo = response.notification.request.content.userInfo
+        if let notificationId = userInfo["notificationId"] as? String,
+           !notificationId.isEmpty {
+            StudentLocalStore.markNotificationRead(notificationId)
+        }
+        if let itemType = userInfo["itemType"] as? String,
+           let deepLink = NotificationDeepLink(
+               itemType: itemType,
+               itemId: userInfo["itemId"] as? String ?? ""
+           ) {
+            NotificationDeepLinkCenter.shared.open(deepLink)
+        } else if let link = userInfo["link"] as? String,
+                  let deepLink = NotificationDeepLink.parse(link: link) {
+            NotificationDeepLinkCenter.shared.open(deepLink)
+        } else if let link = userInfo["link"] as? String,
+                  let url = NotificationDeepLink.externalURL(link: link) {
             UIApplication.shared.open(url)
+        } else {
+            NotificationDeepLinkCenter.shared.open(.home)
         }
         completionHandler()
     }

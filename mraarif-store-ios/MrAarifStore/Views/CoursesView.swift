@@ -83,12 +83,16 @@ struct StudentAndroidSectionHeader: View {
     }
 }
 
-// MARK: - Category chips (audit §0.6: solid #7C3AED + count badge pill)
+// MARK: - Category chips (Android CategoryChipItem exact:
+// selected solid #7C3AED + frost sheen, Recent par chhota dot,
+// count badge sirf Recent/Free par — dynamic categories par nahi)
 
 struct StudentAndroidChips: View {
-    let categories: [(name: String, count: Int)]
+    /// count nil = badge nahi (Android dynamic category chips).
+    let categories: [(name: String, count: Int?)]
     @Binding var selected: String
-    /// Selected category dobara tap = wapas "Recent" (audit §4.2).
+    /// Selected category dobara tap = wapas "Recent"
+    /// (Android Courses me hai, Apps me nahi).
     var reselectToRecent: Bool = false
 
     var body: some View {
@@ -105,42 +109,67 @@ struct StudentAndroidChips: View {
                     } label: {
                         HStack(spacing: 6) {
                             if category.name == "Recent" {
-                                Image(systemName: "clock.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .frame(width: 18, height: 18)
-                                    .background(isSelected
-                                                ? Color.white.opacity(0.25)
-                                                : StudentAndroidUI.lavenderBg)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6,
-                                                                style: .continuous))
+                                // Android: 6dp dot (clock icon nahi).
+                                Circle()
+                                    .fill(isSelected
+                                          ? Color.white
+                                          : AppTheme.textSecondary)
+                                    .frame(width: 6, height: 6)
                             }
                             Text(category.name)
                                 .font(.system(size: 13, weight: .bold))
-                            Text("\(category.count)")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(isSelected
-                                                 ? StudentAndroidUI.violet
-                                                 : Color(light: 0x1E293B, dark: 0xFFFFFF))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(isSelected
-                                            ? Color.white
-                                            : Color(light: 0xE2E8F0, dark: 0x334155))
-                                .clipShape(Capsule())
+                            if let count = category.count {
+                                // Android CategoryCountBadge: 20dp gola.
+                                Text("\(count)")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(isSelected
+                                                     ? StudentAndroidUI.violet
+                                                     : Color(light: 0x1E293B, dark: 0xFFFFFF))
+                                    .frame(minWidth: 20, minHeight: 20)
+                                    .background(isSelected
+                                                ? Color.white
+                                                : Color(light: 0xE2E8F0, dark: 0x334155))
+                                    .clipShape(Circle())
+                            }
                         }
                         .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(isSelected
                                     ? StudentAndroidUI.violet
-                                    : Color(light: 0xFFFFFF, dark: 0x1E2238).opacity(0.85))
+                                    : AppTheme.chipUnselectedBackground)
                         .clipShape(Capsule())
+                        .overlay {
+                            // Android selected chip frost sheen:
+                            // upar wale hisse par safed jhalak.
+                            if isSelected {
+                                Capsule()
+                                    .fill(LinearGradient(
+                                        stops: [
+                                            Gradient.Stop(
+                                                color: .white.opacity(0.22),
+                                                location: 0
+                                            ),
+                                            Gradient.Stop(
+                                                color: .white.opacity(0.03),
+                                                location: 0.4
+                                            ),
+                                            Gradient.Stop(
+                                                color: .clear,
+                                                location: 0.65
+                                            )
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ))
+                            }
+                        }
                         .overlay(
                             Capsule().stroke(
                                 isSelected
                                     ? Color.white.opacity(0.38)
-                                    : AppTheme.brandPrimary.opacity(0.15),
-                                lineWidth: 1
+                                    : AppTheme.chipUnselectedBorder,
+                                lineWidth: isSelected ? 0.8 : 1
                             )
                         )
                     }
@@ -148,7 +177,6 @@ struct StudentAndroidChips: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 4)
         }
     }
 }
@@ -764,31 +792,42 @@ struct StudentCoursesListView: View {
             && (course.isFree || course.episodes.contains { $0.isFree })
     }
 
-    private var categoryChips: [(name: String, count: Int)] {
-        var chips: [(name: String, count: Int)] = [
+    /// Android CoursesCategoryBar exact order: Recent (count),
+    /// Free (count), phir admin categories (COURSE/BOTH/khaali type,
+    /// naam se distinct) bina count ke. Category me ek bhi course
+    /// na ho tab bhi chip dikhta hai — pehle iOS count > 0 wale hi
+    /// dikhata tha, isliye data khaali/loading me category section
+    /// gayab lagta tha. Recent/Free bhi hamesha rehte hain, chahe
+    /// count 0 ho.
+    private var categoryChips: [(name: String, count: Int?)] {
+        var chips: [(name: String, count: Int?)] = [
             ("Recent", repository.courses.count),
             ("Free", repository.courses.filter { hasFreeContent($0) }.count)
         ]
-        // COURSE + BOTH type categories (audit §4.2), phir course data ke
-        // extra category naam jo categories table me nahi hain.
-        let dbNames = repository.categories
-            .filter { $0.type == "COURSE" || $0.type == "BOTH" }
-            .map(\.name)
-        let extraNames = Set(repository.courses.map(\.categoryName))
-            .subtracting(dbNames)
-            .filter { !$0.isEmpty }
-        for name in dbNames + extraNames.sorted() {
-            let count = repository.courses.filter { matchesCategory($0, name) }.count
-            if count > 0 {
-                chips.append((name, count))
-            }
+        var seen = Set<String>()
+        for category in repository.categories {
+            let type = category.type.uppercased()
+            guard type == "COURSE" || type == "BOTH" || type.isEmpty
+            else { continue }
+            let key = category.name
+                .trimmingCharacters(in: .whitespaces)
+                .lowercased()
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            chips.append((category.name, nil))
         }
         return chips
     }
 
     private func matchesCategory(_ course: Course, _ name: String) -> Bool {
-        if course.categoryName == name { return true }
-        if let category = repository.categories.first(where: { $0.name == name }) {
+        // Android: categoryName equals ignoreCase. Category id wala
+        // match extra rakha hai taaki admin rename par bhi course
+        // apni category me dikhe.
+        if course.categoryName.lowercased() == name.lowercased() {
+            return true
+        }
+        if let category = repository.categories.first(where: {
+            $0.name.lowercased() == name.lowercased()
+        }) {
             return course.categoryId == category.id
         }
         return false
@@ -826,16 +865,23 @@ struct StudentCoursesListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sticky category bar (audit §4.1). Title + search shell
-            // header deta hai; filtering shellSearch se hoti hai.
-            VStack(spacing: 10) {
-                StudentAndroidChips(categories: categoryChips,
-                                    selected: $selectedCategory,
-                                    reselectToRecent: true)
-            }
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-            .background(AppTheme.background)
+            // Sticky category bar (Android CoursesCategoryBar).
+            // Title + search shell header deta hai; filtering
+            // shellSearch se hoti hai. Bar hamesha dikhta hai —
+            // courses khaali ho tab bhi Recent/Free chips rehte hain.
+            StudentAndroidChips(categories: categoryChips,
+                                selected: $selectedCategory,
+                                reselectToRecent: true)
+                .padding(.vertical, 8)
+                .background(
+                    // Android: header ke 40% rang se transparent
+                    // tak fade, solid block nahi.
+                    LinearGradient(
+                        colors: [AppTheme.headerBottom, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -863,6 +909,10 @@ struct StudentCoursesListView: View {
         // navigationTitle nahi — shell header "Course" title deta hai.
         // Pushed (Home "All") par bhi shell header upar rehta hai;
         // back ke liye NavigationStack ka apna back button aayega.
+        // Category bar header ke neeche se shuru ho, isliye inset
+        // yahin andar lagta hai (bahar wala inset stack ke andar
+        // pahunchta nahi tha, chips header ke peeche chhup jate the).
+        .studentShellHeaderInset()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await repository.refresh()

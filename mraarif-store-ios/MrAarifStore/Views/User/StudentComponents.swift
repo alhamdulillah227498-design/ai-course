@@ -720,6 +720,9 @@ struct StudentPrimaryButton: View {
 struct StudentVideoPlayerView: View {
     let title: String
     let videoUrl: String
+    /// Course episode par capture protection ON (default); featured
+    /// video jaise non-episode content par caller false bhejta hai.
+    var protectContent: Bool = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var player: AVPlayer?
@@ -729,21 +732,35 @@ struct StudentVideoPlayerView: View {
             VStack(spacing: 16) {
                 if StudentFormat.isDirectVideo(videoUrl),
                    let url = StudentFormat.url(videoUrl) {
-                    VideoPlayer(player: player)
-                        .frame(height: 240)
-                        .background(Color.black)
-                        .onAppear {
-                            AudioSessionManager.activatePlayback()
-                            if player == nil {
-                                player = AVPlayer(url: url)
-                                player?.isMuted = false
-                                player?.volume = 1.0
-                                player?.play()
-                            }
+                    Group {
+                        if let player {
+                            // PiP + capture protection wala player:
+                            // Close/back par playing video PiP me
+                            // chalta rehta hai (Android floating
+                            // player jaisa).
+                            EpisodeVideoPlayerView(
+                                player: player,
+                                protectContent: protectContent)
+                        } else {
+                            Color.black
+                                .overlay(ProgressView().tint(.white))
                         }
-                        .onDisappear {
-                            player?.pause()
+                    }
+                    .frame(height: 240)
+                    .background(Color.black)
+                    .onAppear {
+                        AudioSessionManager.activatePlayback()
+                        if player == nil {
+                            let newPlayer = AVPlayer(url: url)
+                            newPlayer.isMuted = false
+                            newPlayer.volume = 1.0
+                            player = newPlayer
+                            newPlayer.play()
                         }
+                    }
+                    // onDisappear par pause nahi: EpisodeVideoPlayerView
+                    // playing video ko PiP me bhejta hai, warna pause
+                    // karta hai.
                 } else {
                     StudentEmptyState(
                         systemImage: "play.rectangle.fill",
@@ -764,7 +781,13 @@ struct StudentVideoPlayerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close") {
+                        // Dismiss se pehle PiP start (layer abhi
+                        // screen par hai), playing video PiP me
+                        // chalta rahega.
+                        EpisodePiPManager.shared.startPiPIfPlaying()
+                        dismiss()
+                    }
                 }
             }
         }

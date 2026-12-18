@@ -191,15 +191,22 @@ final class StoreRepository: ObservableObject {
         let title: String
         let body: String
         let link: String
+        /// Banner tap par app ke andar khulne wala item (type + id
+        /// userInfo me jata hai). Nil ho to link se parse hota hai.
+        let deepLink: NotificationDeepLink?
+        let notificationId: String
     }
 
     private var pendingLocalNotifications: [PendingLocalNotification] = []
     private var flushTask: Task<Void, Never>?
 
     private func queueLocalNotification(identifier: String, title: String,
-                                        body: String, link: String = "") {
+                                        body: String, link: String = "",
+                                        deepLink: NotificationDeepLink? = nil,
+                                        notificationId: String = "") {
         pendingLocalNotifications.append(PendingLocalNotification(
-            identifier: identifier, title: title, body: body, link: link
+            identifier: identifier, title: title, body: body, link: link,
+            deepLink: deepLink, notificationId: notificationId
         ))
         flushTask?.cancel()
         flushTask = Task { [weak self] in
@@ -222,7 +229,9 @@ final class StoreRepository: ObservableObject {
             for item in pending {
                 LocalNotificationCenter.post(
                     identifier: item.identifier,
-                    title: item.title, body: item.body, link: item.link
+                    title: item.title, body: item.body, link: item.link,
+                    deepLink: item.deepLink,
+                    notificationId: item.notificationId
                 )
             }
         } else {
@@ -231,7 +240,8 @@ final class StoreRepository: ObservableObject {
             LocalNotificationCenter.post(
                 identifier: "content-summary-\(Int(Date().timeIntervalSince1970))",
                 title: "\(pending.count) New Updates 🎉",
-                body: preview + "\nTap to open MrAarif Store and see all."
+                body: preview + "\nTap to open MrAarif Store and see all.",
+                deepLink: .notifications
             )
         }
     }
@@ -250,7 +260,8 @@ final class StoreRepository: ObservableObject {
             queueLocalNotification(
                 identifier: "course-\(course.id)",
                 title: change.isNew ? "New Course Added 🎓" : "Course Updated 🎓",
-                body: course.title
+                body: course.title,
+                deepLink: .course(id: course.id)
             )
         }
     }
@@ -276,7 +287,9 @@ final class StoreRepository: ObservableObject {
                 queueLocalNotification(
                     identifier: "\(kind.rawValue)-\(app.id)",
                     title: change.isNew ? "New \(label) Added" : "\(label) Updated",
-                    body: app.title
+                    body: app.title,
+                    deepLink: app.isSoftware
+                        ? .software(id: app.id) : .app(id: app.id)
                 )
             }
         }
@@ -296,7 +309,8 @@ final class StoreRepository: ObservableObject {
             queueLocalNotification(
                 identifier: "prompt-\(post.id)",
                 title: change.isNew ? "New Prompt Post ✨" : "Prompt Post Updated ✨",
-                body: post.title.isEmpty ? "New prompt post available" : post.title
+                body: post.title.isEmpty ? "New prompt post available" : post.title,
+                deepLink: .prompt(id: post.id)
             )
         }
     }
@@ -327,7 +341,14 @@ final class StoreRepository: ObservableObject {
                 identifier: "notification-\(item.id)",
                 title: "MrAarif Store 🔔",
                 body: item.message,
-                link: item.link
+                link: item.link,
+                // Internal link ("course_<id>" waghera) app ke andar
+                // khulega; external link post() browser ke liye rakhta
+                // hai; link khali ho to notifications list khulti hai.
+                deepLink: NotificationDeepLink.parse(link: item.link)
+                    ?? (NotificationDeepLink.externalURL(link: item.link) == nil
+                        ? .notifications : nil),
+                notificationId: item.id
             )
         }
     }

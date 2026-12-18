@@ -54,6 +54,10 @@ struct HomeView: View {
                 .padding(.bottom, 100)
             }
             .background(AppTheme.background)
+            // Pehla section shell header ke neeche se shuru ho —
+            // inset yahin andar lagta hai, bahar wala safeAreaInset
+            // NavigationStack ke andar pahunchta nahi tha.
+            .studentShellHeaderInset()
             // Shell header hi Home ka header hai; system nav bar hide
             // (warna do nav bar). Pushed screens apna ek custom back
             // dikhati hain, edge swipe-back enabler se chalu rehta hai.
@@ -74,7 +78,11 @@ struct HomeView: View {
                     title: settings.featuredVideoTitle.isEmpty
                         ? "Creator Masterclass: Viral Content & Editing"
                         : settings.featuredVideoTitle,
-                    videoUrl: settings.featuredVideoUrl
+                    videoUrl: settings.featuredVideoUrl,
+                    // Featured video course episode nahi hai —
+                    // Android me bhi capture protection sirf episode
+                    // par lagta hai. PiP phir bhi milega.
+                    protectContent: false
                 )
             }
         }
@@ -994,6 +1002,9 @@ struct StudentAllHighlightsView: View {
             .padding(.bottom, 100)
         }
         .background(AppTheme.background)
+        // Shell header upar float karta hai — title/X row uske
+        // neeche se shuru ho, cover na ho.
+        .studentShellHeaderInset()
         // Ek hi back: upar wala X (Android dialog jaisa). Pehle system
         // nav bar/back bhi dikhta tha — do-do back ho jata tha.
         .toolbar(.hidden, for: .navigationBar)

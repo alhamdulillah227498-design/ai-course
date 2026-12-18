@@ -422,7 +422,7 @@ struct AdminMessengerView: View {
             .padding(16)
         }
         .background(AppTheme.background)
-        .navigationDestination(item: $selectedRoute) { route in
+        .sheet(item: $selectedRoute) { route in
             AdminChatThreadView(
                 userUid: route.userUid,
                 name: route.name,

@@ -9,17 +9,17 @@ import Foundation
 
 extension KeyedDecodingContainer {
     func flexString(_ key: Key, default fallback: String = "") -> String {
-        if let value = try? decodeIfPresent(String.self, forKey: key), let value { return value }
-        if let value = try? decodeIfPresent(Double.self, forKey: key), let value {
+        if let value = try? decodeIfPresent(String.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) {
             return value == value.rounded() ? String(Int64(value)) : String(value)
         }
-        if let value = try? decodeIfPresent(Bool.self, forKey: key), let value { return String(value) }
+        if let value = try? decodeIfPresent(Bool.self, forKey: key) { return String(value) }
         return fallback
     }
 
     func flexDouble(_ key: Key, default fallback: Double = 0) -> Double {
-        if let value = try? decodeIfPresent(Double.self, forKey: key), let value { return value }
-        if let value = try? decodeIfPresent(String.self, forKey: key), let value,
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(String.self, forKey: key),
            let number = Double(value) { return number }
         return fallback
     }
@@ -29,23 +29,23 @@ extension KeyedDecodingContainer {
     }
 
     func flexInt64(_ key: Key, default fallback: Int64 = 0) -> Int64 {
-        if let value = try? decodeIfPresent(Int64.self, forKey: key), let value { return value }
+        if let value = try? decodeIfPresent(Int64.self, forKey: key) { return value }
         return Int64(flexDouble(key, default: Double(fallback)))
     }
 
     func flexBool(_ key: Key, default fallback: Bool = false) -> Bool {
-        if let value = try? decodeIfPresent(Bool.self, forKey: key), let value { return value }
-        if let value = try? decodeIfPresent(String.self, forKey: key), let value {
+        if let value = try? decodeIfPresent(Bool.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(String.self, forKey: key) {
             return value.lowercased() == "true" || value == "1"
         }
-        if let value = try? decodeIfPresent(Double.self, forKey: key), let value { return value != 0 }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return value != 0 }
         return fallback
     }
 
     /// JSONB array ya JSON-string dono handle karta hai (Android bhi dono padhta hai).
     func flexArray<T: Decodable>(_ type: T.Type, _ key: Key) -> [T] {
-        if let value = try? decodeIfPresent([T].self, forKey: key), let value { return value }
-        if let text = try? decodeIfPresent(String.self, forKey: key), let text,
+        if let value = try? decodeIfPresent([T].self, forKey: key) { return value }
+        if let text = try? decodeIfPresent(String.self, forKey: key),
            let data = text.data(using: .utf8),
            let decoded = try? JSONDecoder().decode([T].self, from: data) {
             return decoded

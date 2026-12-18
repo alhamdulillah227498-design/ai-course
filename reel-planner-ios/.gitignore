@@ -1,0 +1,5 @@
+build/
+Payload/
+*.ipa
+ReelPlanner.xcodeproj/
+.DS_Store

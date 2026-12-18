@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouTube Studio</title>
+    <meta name="description" content="Full-featured YouTube Studio mobile application with live channel analytics, video upload manager, real-time subscriber counter, comments moderation, and monetization tracking." />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#cc0000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="YT Studio" />
+    <script>
+      // Safeguard against getter-only window.fetch property reassignment in sandboxed iframes
+      (function() {
+        try {
+          var _origFetch = typeof window !== 'undefined' && window.fetch ? window.fetch.bind(window) : undefined;
+          if (_origFetch) {
+            try {
+              Object.defineProperty(window, 'fetch', {
+                get: function() { return _origFetch; },
+                set: function(fn) { _origFetch = fn; },
+                configurable: true,
+                enumerable: true
+              });
+            } catch (e) {}
+            try {
+              if (typeof Window !== 'undefined' && Window.prototype) {
+                Object.defineProperty(Window.prototype, 'fetch', {
+                  get: function() { return _origFetch; },
+                  set: function(fn) { _origFetch = fn; },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            } catch (e) {}
+          }
+        } catch (err) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&family=YouTube+Sans:wght@300;400;550;600;700;900&display=swap" rel="stylesheet">
+  </head>
+  <body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-red-500 selection:text-white min-h-screen">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

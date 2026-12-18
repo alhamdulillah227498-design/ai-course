@@ -1,0 +1,36 @@
+{
+  "short_name": "YT Studio",
+  "name": "YouTube Studio",
+  "description": "YouTube Studio Mobile Creator Suite - Manage videos, live analytics, comments and earnings.",
+  "icons": [
+    {
+      "src": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/YouTube_Studio_Logo_2020.svg/512px-YouTube_Studio_Logo_2020.svg.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/YouTube_Studio_Logo_2020.svg/512px-YouTube_Studio_Logo_2020.svg.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=192&auto=format&fit=crop&q=80",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=512&auto=format&fit=crop&q=80",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "/",
+  "scope": "/",
+  "background_color": "#0f0f0f",
+  "theme_color": "#cc0000",
+  "display": "standalone",
+  "orientation": "portrait",
+  "categories": ["video", "productivity", "utilities"]
+}

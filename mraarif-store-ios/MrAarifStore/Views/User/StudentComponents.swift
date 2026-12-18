@@ -5,6 +5,35 @@ import UIKit
 // User/student side ke shared UI components — Android StudentScreen ke
 // liquid-glass cards, chips, badges jaisi look, Theme.swift tokens par.
 // Saare naam Student* prefix ke saath (admin agent se collision na ho).
+// Values ui-audit/user-ui-diff.md §0 se exact hain.
+
+// MARK: - Shell environment (ContentView header/dock se data)
+//
+// Shell (ContentView) header search query aur tab-switch action
+// environment se deta hai, taaki tab views ko signature change na karna pade:
+//   @Environment(\.studentShellSearch) private var shellSearch: String
+//   @Environment(\.studentSwitchTab) private var switchTab  // (StudentTab) -> Void
+// Search band hone par query "" ho jati hai (Android jaisa).
+
+private struct StudentShellSearchKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+private struct StudentSwitchTabKey: EnvironmentKey {
+    static let defaultValue: (StudentTab) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    var studentShellSearch: String {
+        get { self[StudentShellSearchKey.self] }
+        set { self[StudentShellSearchKey.self] = newValue }
+    }
+
+    var studentSwitchTab: (StudentTab) -> Void {
+        get { self[StudentSwitchTabKey.self] }
+        set { self[StudentSwitchTabKey.self] = newValue }
+    }
+}
 
 // MARK: - Formatting helpers
 
@@ -76,15 +105,30 @@ extension View {
         modifier(StudentThemeModifier())
     }
 
-    /// Liquid-glass card: surface + halka indigo border, radius 22 (Android).
-    func studentCard(cornerRadius: CGFloat = 22) -> some View {
+    /// Liquid-glass card: translucent surface + indigo border +
+    /// elevation 2dp jaisa shadow. Default radius 12 (Android dominant);
+    /// screen-wise alag radius chahiye to explicit pass karo
+    /// (app grid 22, course 26, liquid card 22...).
+    func studentCard(cornerRadius: CGFloat = AppTheme.cardRadius) -> some View {
         self
             .background(AppTheme.surface)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(AppTheme.brandPrimary.opacity(0.15), lineWidth: 1)
+                    .stroke(AppTheme.border, lineWidth: 1)
             )
+            .appCardShadow()
+    }
+}
+
+// MARK: - Liquid ambient background
+
+/// Android ios27LiquidBackground: base bg + do radial orbs.
+/// Har tab root ke peeche lagao (plain AppTheme.background ki jagah),
+/// warna translucent cards ka glass depth nahi dikhega.
+struct StudentLiquidBackground: View {
+    var body: some View {
+        AppAmbientBackground()
     }
 }
 
@@ -129,66 +173,110 @@ struct StudentRemoteImage: View {
 
 // MARK: - Badges / price
 
+/// Solid badge (white text). Section badge ke liye StudentPastelBadge.
 struct StudentBadge: View {
     let text: String
     var color: Color = AppTheme.accentSuccess
 
     var body: some View {
         Text(text)
-            .font(.caption2.bold())
+            .font(AppTheme.font(10))
             .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
             .background(color)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
-/// ₹ price + strike original + % OFF (Android price block).
+/// Android section badge: pastel bg + dark text, 10 Bold, radius 8, h6/v2.
+/// e.g. Stories #FCE7F3/#DB2777, AI Prompts #DCFCE7/#15803D.
+struct StudentPastelBadge: View {
+    let text: String
+    var background: Color
+    var foreground: Color
+
+    var body: some View {
+        Text(text)
+            .font(AppTheme.font(10))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(background)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// ₹ price + strike original + % OFF pill (Android price block §0.7).
+/// Free = "Free" #22C55E; % OFF = #DCFCE7 pill par #16A34A, radius 4.
 struct StudentPriceRow: View {
     let price: Double
     let originalPrice: Double
     let discountPercent: Int
     var isFree: Bool = false
-    var fontSize: CGFloat = 16
+    var fontSize: CGFloat = 12
 
     var body: some View {
         HStack(spacing: 6) {
             if isFree || price <= 0 {
-                Text("FREE")
-                    .font(.system(size: fontSize, weight: .heavy))
-                    .foregroundStyle(AppTheme.accentSuccess)
+                Text("Free")
+                    .font(AppTheme.font(fontSize))
+                    .foregroundStyle(AppTheme.freeGreen)
             } else {
                 Text(StudentFormat.price(price))
-                    .font(.system(size: fontSize, weight: .heavy))
+                    .font(AppTheme.font(fontSize))
                     .foregroundStyle(AppTheme.textPrimary)
                 if originalPrice > price {
                     Text(StudentFormat.price(originalPrice))
-                        .font(.system(size: fontSize - 3))
+                        .font(.system(size: max(9, fontSize - 3)))
                         .strikethrough()
-                        .foregroundStyle(AppTheme.textMuted)
+                        .foregroundStyle(AppTheme.strikeGray)
                 }
                 if discountPercent > 0 {
                     Text("\(discountPercent)% OFF")
-                        .font(.system(size: fontSize - 4, weight: .bold))
-                        .foregroundStyle(AppTheme.accentSuccess)
+                        .font(AppTheme.font(max(9, fontSize - 3)))
+                        .foregroundStyle(AppTheme.statusGreen)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.greenBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
             }
         }
     }
 }
 
-// MARK: - Section header (title + All)
+/// "Validity : Lifetime" — price ke neeche green line (Android har card par).
+struct StudentValidityText: View {
+    var fontSize: CGFloat = 10
+    var weight: Font.Weight = .medium
+
+    var body: some View {
+        Text("Validity : Lifetime")
+            .font(.system(size: fontSize, weight: weight))
+            .foregroundStyle(AppTheme.statusGreen)
+    }
+}
+
+// MARK: - Section header (title + optional badge + All)
 
 struct StudentSectionHeader: View {
     let title: String
     var allDestination: AnyView? = nil
+    var badgeText: String? = nil
+    var badgeBackground: Color = AppTheme.violetBackground
+    var badgeForeground: Color = AppTheme.brandPrimary
 
     var body: some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(title)
-                .font(.title3.bold())
+                .font(AppTheme.font(18))
                 .foregroundStyle(AppTheme.textPrimary)
+            if let badgeText {
+                StudentPastelBadge(text: badgeText,
+                                   background: badgeBackground,
+                                   foreground: badgeForeground)
+            }
             Spacer()
             if let allDestination {
                 NavigationLink {
@@ -196,82 +284,186 @@ struct StudentSectionHeader: View {
                 } label: {
                     HStack(spacing: 2) {
                         Text("All")
-                            .font(.subheadline.bold())
+                            .font(AppTheme.font(13))
                         Image(systemName: "chevron.right")
-                            .font(.caption.bold())
+                            .font(.system(size: 14, weight: .bold))
                     }
-                    .foregroundStyle(AppTheme.brandPrimary)
+                    .foregroundStyle(AppTheme.textPrimary)
                 }
             }
         }
+        .padding(.horizontal, 18)
     }
 }
 
-// MARK: - Category chips bar (counts ke saath, Android jaisa)
+// MARK: - Category chips bar (Recent/Free pehle, count badge ke saath)
 
 struct StudentCategoryChips: View {
     let categories: [(name: String, count: Int)]
     @Binding var selected: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Display item: label Android wala ("Recent"), value caller wala
+    /// (purane callers "All" use karte hain — unka filter na toote isliye
+    /// "All" chip "Recent" dikhta hai lekin value "All" hi rehti hai).
+    private struct ChipItem: Identifiable {
+        let label: String
+        let value: String
+        let count: Int
+        var id: String { value }
+    }
+
+    private var items: [ChipItem] {
+        var mapped = categories.map { category -> ChipItem in
+            if category.name == "All"
+                && !categories.contains(where: { $0.name == "Recent" }) {
+                return ChipItem(label: "Recent", value: "All", count: category.count)
+            }
+            return ChipItem(label: category.name,
+                            value: category.name,
+                            count: category.count)
+        }
+        // Recent pehle, Free doosra, baaki caller order me.
+        func rank(_ item: ChipItem) -> Int {
+            if item.label == "Recent" { return 0 }
+            if item.label == "Free" { return 1 }
+            return 2
+        }
+        mapped = mapped.enumerated()
+            .sorted { lhs, rhs in
+                let leftRank = rank(lhs.element)
+                let rightRank = rank(rhs.element)
+                if leftRank != rightRank { return leftRank < rightRank }
+                return lhs.offset < rhs.offset
+            }
+            .map { $0.element }
+        return mapped
+    }
+
+    private var recentValue: String? {
+        items.first(where: { $0.label == "Recent" })?.value
+    }
+
+    private func isSelected(_ item: ChipItem) -> Bool {
+        if selected == item.value { return true }
+        // Android me "ALL" aur "Recent" ek hi state hai.
+        return item.label == "Recent" && (selected == "All" || selected == "Recent")
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(categories, id: \.name) { category in
-                    let isSelected = selected == category.name
-                    Button {
-                        selected = category.name
-                    } label: {
-                        Text(category.count > 0
-                             ? "\(category.name) (\(category.count))"
-                             : category.name)
-                            .font(.subheadline.bold())
-                            .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                isSelected
-                                    ? AnyShapeStyle(AppTheme.brandGradient)
-                                    : AnyShapeStyle(AppTheme.chipBackground)
-                            )
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+                ForEach(items) { item in
+                    chip(item)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
         }
     }
+
+    private func chip(_ item: ChipItem) -> some View {
+        let active = isSelected(item)
+        return Button {
+            if active, item.label != "Recent", let recentValue {
+                // Selected category dobara tap = wapas Recent (Android).
+                selected = recentValue
+            } else {
+                selected = item.value
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if item.label == "Recent" {
+                    Circle()
+                        .fill(active ? Color.white : AppTheme.textSecondary)
+                        .frame(width: 6, height: 6)
+                }
+                Text(item.label)
+                    .font(AppTheme.font(13))
+                    .foregroundStyle(active ? .white : AppTheme.textPrimary)
+                if item.count > 0 {
+                    countBadge(item.count, active: active)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                active ? AppTheme.selectedViolet : AppTheme.chipUnselectedBackground
+            )
+            .clipShape(Capsule())
+            .overlay {
+                if active {
+                    Capsule()
+                        .fill(AppTheme.sheenGradient(topAlpha: 0.22, midAlpha: 0.03))
+                }
+            }
+            .overlay(
+                Capsule().stroke(
+                    active ? Color.white.opacity(0.38) : AppTheme.chipUnselectedBorder,
+                    lineWidth: active ? 0.8 : 1
+                )
+            )
+        }
+        .buttonStyle(LiquidPressButtonStyle(scale: 0.88))
+    }
+
+    private func countBadge(_ count: Int, active: Bool) -> some View {
+        let isDark = colorScheme == .dark
+        return Text("\(count)")
+            .font(AppTheme.font(11))
+            .foregroundStyle(
+                active
+                    ? AppTheme.selectedViolet
+                    : (isDark ? .white : Color(hex: 0x1E293B))
+            )
+            .padding(.horizontal, 4)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(
+                active
+                    ? Color.white
+                    : (isDark ? Color(hex: 0x334155) : Color(hex: 0xE2E8F0))
+            )
+            .clipShape(Capsule())
+    }
 }
 
-// MARK: - Search field (pill, radius 24)
+// MARK: - Search field (pill, radius 24, header search style)
 
 struct StudentSearchField: View {
     @Binding var text: String
     var placeholder: String
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(AppTheme.textMuted)
+                .foregroundStyle(AppTheme.brandPrimary)
             TextField(placeholder, text: $text)
-                .font(.subheadline)
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.textPrimary)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($isFocused)
             if !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(AppTheme.textMuted)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AppTheme.textSecondaryAlt)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(AppTheme.chipBackground)
+        .padding(.vertical, 14)
+        .background(AppTheme.searchFieldBackground)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(isFocused ? AppTheme.brandPrimary : AppTheme.border,
+                        lineWidth: 1)
+        )
     }
 }
 
@@ -285,15 +477,15 @@ struct StudentEmptyState: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: 44))
+                .font(.system(size: 40))
                 .foregroundStyle(AppTheme.brandGradient)
             Text(title)
-                .font(.headline)
+                .font(AppTheme.font(14))
                 .foregroundStyle(AppTheme.textPrimary)
                 .multilineTextAlignment(.center)
             if !detail.isEmpty {
                 Text(detail)
-                    .font(.subheadline)
+                    .font(.system(size: 12))
                     .foregroundStyle(AppTheme.textSecondary)
                     .multilineTextAlignment(.center)
             }
@@ -304,16 +496,12 @@ struct StudentEmptyState: View {
     }
 }
 
+/// Android me loading text nahi hota — sirf spinner.
 struct StudentLoadingRow: View {
     var body: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-            Text("Data load ho raha hai…")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
+        ProgressView()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
     }
 }
 
@@ -345,13 +533,13 @@ struct StudentCourseCard: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(course.title)
-                    .font(.subheadline.bold())
+                    .font(AppTheme.font(13))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 if !course.categoryName.isEmpty {
                     Text(course.categoryName)
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(AppTheme.textSecondary)
                         .lineLimit(1)
                 }
@@ -361,19 +549,19 @@ struct StudentCourseCard: View {
                     Label(StudentFormat.compactCount(course.viewsCount),
                           systemImage: "eye.fill")
                 }
-                .font(.caption2)
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(AppTheme.textMuted)
                 StudentPriceRow(price: course.price,
                                 originalPrice: course.effectiveOriginalPrice,
                                 discountPercent: course.effectiveDiscountPercent,
                                 isFree: course.isFree,
-                                fontSize: 15)
+                                fontSize: 12)
             }
             .padding(10)
             Spacer(minLength: 0)
         }
         .frame(width: width)
-        .studentCard()
+        .studentCard(cornerRadius: AppTheme.liquidRadius)
     }
 }
 
@@ -399,12 +587,12 @@ struct StudentAppCard: View {
                 }
             }
             Text(app.title)
-                .font(.subheadline.bold())
+                .font(AppTheme.font(13))
                 .foregroundStyle(AppTheme.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             Text(app.category)
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(AppTheme.textSecondary)
                 .lineLimit(1)
             HStack(spacing: 6) {
@@ -415,54 +603,101 @@ struct StudentAppCard: View {
                 Text("•")
                 Text(app.size)
             }
-            .font(.caption2)
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(AppTheme.textMuted)
             .lineLimit(1)
             StudentPriceRow(price: app.price,
                             originalPrice: app.effectiveOriginalPrice,
                             discountPercent: app.effectiveDiscountPercent,
                             isFree: app.isFree,
-                            fontSize: 15)
+                            fontSize: 12)
             Spacer(minLength: 0)
         }
         .padding(12)
         .frame(width: width)
-        .studentCard()
+        .studentCard(cornerRadius: AppTheme.liquidRadius)
     }
 }
 
-// MARK: - Primary gradient button
+// MARK: - Primary liquid action button (IOS27LiquidActionButton)
 
+/// Press par scale hone wala liquid button style (Android press 0.93,
+/// chip/dock 0.88).
+struct LiquidPressButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.93
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.7),
+                       value: configuration.isPressed)
+    }
+}
+
+/// Solid violet pill (default #7C3AED), sheen + border gradient,
+/// height 46, text 13.5 Bold white, icon 18 + gap 6.
+/// Alag rang chahiye (green Download, coral Join...) to color pass karo;
+/// radius 24/14 jaisa chahiye to cornerRadius pass karo.
 struct StudentPrimaryButton: View {
     let title: String
     var systemImage: String? = nil
     var isLoading: Bool = false
     var isEnabled: Bool = true
+    var color: Color = AppTheme.selectedViolet
+    var cornerRadius: CGFloat = 50
+    /// Auth button Android me brand gradient hai, solid violet nahi.
+    var useBrandGradient: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if isLoading {
                     ProgressView()
                         .tint(.white)
                 } else if let systemImage {
                     Image(systemName: systemImage)
+                        .font(.system(size: 18, weight: .semibold))
                 }
                 Text(title)
-                    .font(.headline)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .tracking(-0.1)
             }
             .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
+            .frame(minHeight: 46)
             .background(
                 isEnabled
-                    ? AnyShapeStyle(AppTheme.brandGradient)
+                    ? (useBrandGradient
+                        ? AnyShapeStyle(AppTheme.brandGradient)
+                        : AnyShapeStyle(color))
                     : AnyShapeStyle(Color.gray.opacity(0.5))
             )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                if isEnabled {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(AppTheme.sheenGradient(topAlpha: 0.25, midAlpha: 0.06))
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(0.5), .white.opacity(0.19),
+                                .white.opacity(0.46)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LiquidPressButtonStyle())
         .disabled(!isEnabled || isLoading)
     }
 }
@@ -497,7 +732,7 @@ struct StudentVideoPlayerView: View {
                     StudentEmptyState(
                         systemImage: "play.rectangle.fill",
                         title: title,
-                        detail: "Ye video external player me khulega (YouTube / Vimeo / Drive link)."
+                        detail: "This video will open in an external player (YouTube / Vimeo / Drive link)."
                     )
                     StudentPrimaryButton(title: "Watch Now", systemImage: "play.fill") {
                         if let url = StudentFormat.url(videoUrl) {
@@ -513,7 +748,7 @@ struct StudentVideoPlayerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Band karo") { dismiss() }
+                    Button("Close") { dismiss() }
                 }
             }
         }

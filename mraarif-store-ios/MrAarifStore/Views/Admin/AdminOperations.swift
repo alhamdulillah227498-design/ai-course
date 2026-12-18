@@ -1,133 +1,132 @@
 import SwiftUI
 
-// Android PaymentsSection, PushNotifySection, AdminMessengerSection
-// + Users (Android me alag section nahi hai — task ke hisaab se users/user_courses).
+// Android PaymentsSection, PushNotifySection, AdminMessengerSection.
+// Users section Android drawer me nahi hai — view code rakha hai lekin
+// menu se reachable nahi hai (parity).
 
 // MARK: - Payments (Payment Verifications)
 
 struct AdminPaymentsView: View {
     @EnvironmentObject private var repository: StoreRepository
 
-    private enum Filter: String, CaseIterable {
-        case all = "All"
-        case pending = "PENDING"
-        case approved = "APPROVED"
-        case rejected = "REJECTED"
-    }
-
-    @State private var filter: Filter = .pending
-    @State private var search = ""
     @State private var processingId: String? = nil
     @State private var screenshotPayment: PaymentRecord? = nil
+    @State private var copiedUtrId: String? = nil
     @State private var errorMessage: String? = nil
-    @State private var successMessage: String? = nil
-
-    private var filtered: [PaymentRecord] {
-        repository.payments.filter { payment in
-            let matchesFilter = filter == .all || payment.status.uppercased() == filter.rawValue
-            let matchesSearch = search.isEmpty
-                || payment.userEmail.localizedCaseInsensitiveContains(search)
-                || payment.courseTitle.localizedCaseInsensitiveContains(search)
-                || payment.utrNumber.localizedCaseInsensitiveContains(search)
-            return matchesFilter && matchesSearch
-        }
-    }
-
-    private var pendingCount: Int {
-        repository.payments.filter { $0.status.uppercased() == "PENDING" }.count
-    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let errorMessage { AdminErrorBanner(message: errorMessage) }
-                if let successMessage { AdminSuccessBanner(message: successMessage) }
 
-                Picker("Status", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { item in
-                        Text(item == .pending ? "PENDING (\(pendingCount))" : item.rawValue).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
+                Text("Payment Verifications (\(repository.payments.count))")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(AdminPalette.textMain)
 
-                TextField("Search email, item or UTR...", text: $search)
-                    .textFieldStyle(.roundedBorder)
-
-                if filtered.isEmpty {
-                    AdminEmptyState(message: "No payment submissions yet.", systemImage: "creditcard")
+                if repository.payments.isEmpty {
+                    AdminEmptyState(message: "No payment submissions yet.")
                 }
 
-                ForEach(filtered) { payment in
-                    AdminCard {
+                ForEach(repository.payments) { payment in
+                    AdminCard(radius: 18) {
                         HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(payment.courseTitle)
-                                    .font(.subheadline.bold())
-                                    .foregroundColor(AppTheme.textPrimary)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(AdminPalette.textMain)
                                 Text(payment.userEmail)
-                                    .font(.caption)
-                                    .foregroundColor(AppTheme.textSecondary)
-                                Text(AdminFormat.dateTime(payment.timestamp))
-                                    .font(.caption2)
-                                    .foregroundColor(AppTheme.textMuted)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(AdminPalette.textSlate)
                             }
                             Spacer()
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(AdminFormat.rupees(payment.amount))
-                                    .font(.headline)
-                                    .foregroundColor(AppTheme.textPrimary)
-                                AdminStatusChip.payment(payment.status)
-                            }
+                            AdminStatusChip.payment(payment.status)
                         }
 
-                        HStack(spacing: 8) {
-                            Text("UTR: \(payment.utrNumber.isEmpty ? "—" : payment.utrNumber)")
-                                .font(.caption.bold())
-                                .foregroundColor(AppTheme.textPrimary)
-                                .textSelection(.enabled)
-                            Button("Copy") {
-                                AdminFormat.copyToClipboard(payment.utrNumber)
-                            }
-                            .font(.caption.bold())
-                            Spacer()
-                            if isImageURL(payment.screenshot) {
-                                Button("Screenshot") {
-                                    screenshotPayment = payment
+                        Text("Amount: \(AdminFormat.rupeesInt(payment.amount))")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(AppTheme.brandPrimary)
+
+                        // UTR lavender sub-card
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("UTR / UPI TRANSACTION ID")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .tracking(0.5)
+                                    .foregroundColor(AppTheme.brandDeepIndigo)
+                                Text(payment.utrNumber.isEmpty ? "Not Provided" : payment.utrNumber)
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(AppTheme.brandPrimary)
+                                    .textSelection(.enabled)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                if copiedUtrId == payment.id {
+                                    Text("UTR Copied to clipboard")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(AdminPalette.greenText)
                                 }
-                                .font(.caption.bold())
+                            }
+                            Spacer()
+                            if !payment.utrNumber.isEmpty {
+                                AdminIconButton(systemImage: "doc.on.doc", color: AppTheme.brandPrimary) {
+                                    AdminFormat.copyToClipboard(payment.utrNumber)
+                                    copiedUtrId = payment.id
+                                }
                             }
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(AdminPalette.utrBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                        if !payment.userUpiId.isEmpty {
-                            Text("User UPI: \(payment.userUpiId)")
-                                .font(.caption)
-                                .foregroundColor(AppTheme.textSecondary)
-                                .textSelection(.enabled)
+                        if isImageURL(payment.screenshot) {
+                            Button { screenshotPayment = payment } label: {
+                                AdminThumb(
+                                    urlString: payment.screenshot,
+                                    width: 300,
+                                    height: 120,
+                                    systemImage: "photo",
+                                    cornerRadius: 10
+                                )
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
                         }
 
                         if payment.status.uppercased() == "PENDING" {
                             HStack(spacing: 10) {
-                                Button {
-                                    process(payment, approve: true)
-                                } label: {
-                                    if processingId == payment.id {
-                                        ProgressView()
-                                    } else {
-                                        Text("Approve Access").font(.subheadline.bold())
+                                Button { process(payment, approve: true) } label: {
+                                    Group {
+                                        if processingId == payment.id {
+                                            ProgressView().tint(.white)
+                                        } else {
+                                            Text("Approve Access")
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundColor(.white)
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 42)
+                                    .background(AppTheme.brandPrimary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(AppTheme.accentSuccess)
+                                .buttonStyle(.plain)
                                 .disabled(processingId != nil)
 
-                                Button(role: .destructive) {
-                                    process(payment, approve: false)
-                                } label: {
-                                    Text("Reject").font(.subheadline.bold())
+                                Button { process(payment, approve: false) } label: {
+                                    Text("Reject")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(AppTheme.accentCoral)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 42)
+                                        .background(AppTheme.cardBackground)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10)
+                                                .stroke(AppTheme.accentCoral, lineWidth: 1)
+                                        )
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.plain)
                                 .disabled(processingId != nil)
-                                Spacer()
                             }
                         }
                     }
@@ -141,14 +140,17 @@ struct AdminPaymentsView: View {
         .sheet(item: $screenshotPayment) { payment in
             NavigationStack {
                 ScrollView {
-                    VStack(spacing: 12) {
-                        AdminThumb(urlString: payment.screenshot, width: 340, height: 480, systemImage: "photo")
-                        Text("UTR: \(payment.utrNumber)")
-                            .font(.caption)
-                            .textSelection(.enabled)
-                    }
+                    AdminThumb(
+                        urlString: payment.screenshot,
+                        width: 340,
+                        height: 350,
+                        systemImage: "photo",
+                        cornerRadius: 12
+                    )
+                    .frame(maxWidth: .infinity)
                     .padding(16)
                 }
+                .background(AppTheme.background)
                 .navigationTitle("Payment Proof Screenshot")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -167,13 +169,9 @@ struct AdminPaymentsView: View {
     private func process(_ payment: PaymentRecord, approve: Bool) {
         processingId = payment.id
         errorMessage = nil
-        successMessage = nil
         Task {
             do {
                 try await repository.adminProcessPayment(payment, approve: approve)
-                successMessage = approve
-                    ? "Approved — \(payment.userEmail) ko access mil gaya."
-                    : "Rejected — \(payment.userEmail) ka payment reject ho gaya."
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -191,26 +189,23 @@ struct AdminPushNotifyView: View {
     @State private var targetEmail = ""
     @State private var message = ""
     @State private var link = ""
-    @State private var icon = "fa-bell"
     @State private var isSending = false
-    @State private var deleteNotification: AppNotification? = nil
     @State private var errorMessage: String? = nil
-    @State private var successMessage: String? = nil
-
-    private let icons = ["fa-bell", "fa-book", "fa-mobile", "fa-video", "fa-unlock", "fa-comment", "fa-credit-card"]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let errorMessage { AdminErrorBanner(message: errorMessage) }
-                if let successMessage { AdminSuccessBanner(message: successMessage) }
 
-                AdminCard(title: "Send Notification") {
-                    Picker("Target", selection: $targetType) {
-                        Text("All Users").tag("ALL")
-                        Text("Single User").tag("SINGLE")
+                AdminCard(radius: 20, padding: 20) {
+                    Text("Send Alert & Notifications")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(AdminPalette.textMain)
+
+                    HStack(spacing: 10) {
+                        audienceBox("All Users", type: "ALL")
+                        audienceBox("Single User", type: "SINGLE")
                     }
-                    .pickerStyle(.segmented)
 
                     if targetType == "SINGLE" {
                         AdminTextField(label: "Target User Email", text: $targetEmail, keyboard: .emailAddress, autocapitalization: .never)
@@ -219,66 +214,8 @@ struct AdminPushNotifyView: View {
                     AdminTextEditor(label: "Notification Message", text: $message, minHeight: 70)
                     AdminTextField(label: "Action Link (Optional)", text: $link, autocapitalization: .never)
 
-                    HStack {
-                        Text("Icon")
-                            .font(.caption.bold())
-                            .foregroundColor(AppTheme.textSecondary)
-                        Spacer()
-                        Picker("Icon", selection: $icon) {
-                            ForEach(icons, id: \.self) { item in
-                                Text(item).tag(item)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                    }
-
-                    AdminSaveButton(
-                        title: "Send Notification",
-                        isSaving: isSending,
-                        isDisabled: message.trimmingCharacters(in: .whitespaces).isEmpty
-                            || (targetType == "SINGLE" && targetEmail.trimmingCharacters(in: .whitespaces).isEmpty)
-                    ) {
+                    AdminSaveButton(title: "Send Notification", isSaving: isSending) {
                         send()
-                    }
-
-                    Text("Note: iOS par abhi in-app notification jayega (notifications table). FCM/APNs push alag phase me aayega.")
-                        .font(.caption2)
-                        .foregroundColor(AppTheme.textMuted)
-                }
-
-                AdminCard(title: "Recent Notifications") {
-                    if repository.notifications.isEmpty {
-                        Text("No notifications yet.")
-                            .font(.subheadline)
-                            .foregroundColor(AppTheme.textSecondary)
-                    }
-                    ForEach(repository.notifications) { notification in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "bell.fill")
-                                .foregroundColor(AppTheme.brandPrimary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(notification.message)
-                                    .font(.subheadline)
-                                    .foregroundColor(AppTheme.textPrimary)
-                                Text("\(notification.targetType)\(notification.targetEmail.isEmpty ? "" : " • \(notification.targetEmail)") • \(AdminFormat.dateTime(notification.timestamp))")
-                                    .font(.caption2)
-                                    .foregroundColor(AppTheme.textMuted)
-                                if !notification.link.isEmpty {
-                                    Text(notification.link)
-                                        .font(.caption2)
-                                        .foregroundColor(AppTheme.textSecondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            Button(role: .destructive) {
-                                deleteNotification = notification
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        Divider()
                     }
                 }
             }
@@ -286,31 +223,25 @@ struct AdminPushNotifyView: View {
         }
         .background(AppTheme.background)
         .refreshable { await repository.fetchNotifications() }
-        .confirmationDialog(
-            "Delete Notification",
-            isPresented: Binding(get: { deleteNotification != nil }, set: { if !$0 { deleteNotification = nil } }),
-            presenting: deleteNotification
-        ) { notification in
-            Button("Delete", role: .destructive) {
-                Task {
-                    do {
-                        try await repository.adminDeleteNotification(notification.id)
-                    } catch {
-                        errorMessage = error.localizedDescription
-                    }
-                    deleteNotification = nil
-                }
-            }
-            Button("Cancel", role: .cancel) { deleteNotification = nil }
-        } message: { notification in
-            Text(notification.message)
+    }
+
+    private func audienceBox(_ title: String, type: String) -> some View {
+        let selected = targetType == type
+        return Button { targetType = type } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(selected ? .white : AdminPalette.textSlate)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(selected ? AppTheme.brandPrimary : Color(hex: 0xF0F4F8))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
         }
+        .buttonStyle(.plain)
     }
 
     private func send() {
         isSending = true
         errorMessage = nil
-        successMessage = nil
         let notification = AppNotification(
             targetType: targetType,
             targetEmail: targetType == "SINGLE"
@@ -318,12 +249,11 @@ struct AdminPushNotifyView: View {
                 : "",
             message: message.trimmingCharacters(in: .whitespacesAndNewlines),
             link: link.trimmingCharacters(in: .whitespaces),
-            icon: icon
+            icon: "fa-bell"
         )
         Task {
             do {
                 try await repository.adminSendNotification(notification)
-                successMessage = "Notification bhej diya gaya."
                 message = ""
                 link = ""
             } catch {
@@ -340,6 +270,8 @@ struct AdminMessengerView: View {
     @EnvironmentObject private var repository: StoreRepository
 
     @State private var search = ""
+    @State private var readThreadIds: Set<String> = []
+    @State private var selectedRoute: AdminChatRoute? = nil
 
     private struct Conversation: Identifiable {
         var id: String { userUid }
@@ -348,10 +280,14 @@ struct AdminMessengerView: View {
         let email: String
         let isPremium: Bool
         let lastMessage: SupportChatMessage
-        let messages: [SupportChatMessage]
+        let unreadCount: Int
     }
 
     private var conversations: [Conversation] {
+        let approved = repository.payments.filter { $0.status.uppercased() == "APPROVED" }
+        let approvedIds = Set(approved.map(\.userId))
+        let approvedEmails = Set(approved.map { $0.userEmail.lowercased() })
+
         var grouped: [String: [SupportChatMessage]] = [:]
         for chat in repository.supportChats {
             let userUid = chat.isFromAdmin ? chat.recipientUid : chat.senderUid
@@ -361,20 +297,29 @@ struct AdminMessengerView: View {
         return grouped.compactMap { userUid, messages in
             let sorted = messages.sorted { $0.timestamp < $1.timestamp }
             guard let last = sorted.last else { return nil }
-            let userMessage = sorted.last { !$0.isFromAdmin }
+            let userMessage = sorted.first { !$0.isFromAdmin } ?? last
+            let name = userMessage.senderName.isEmpty
+                ? "Student (\(userUid))"
+                : userMessage.senderName
+            let isPremium = last.isUserPremium
+                || userMessage.isUserPremium
+                || approvedIds.contains(userUid)
+                || approvedEmails.contains(userMessage.senderEmail.lowercased())
+            let rawUnread = sorted.filter { !$0.isFromAdmin }.count
             return Conversation(
                 userUid: userUid,
-                name: userMessage?.senderName ?? "Student",
-                email: userMessage?.senderEmail ?? "",
-                isPremium: sorted.contains { $0.isUserPremium },
+                name: name,
+                email: userMessage.senderEmail,
+                isPremium: isPremium,
                 lastMessage: last,
-                messages: sorted
+                unreadCount: readThreadIds.contains(userUid) ? 0 : rawUnread
             )
         }
         .filter {
             search.isEmpty
                 || $0.name.localizedCaseInsensitiveContains(search)
                 || $0.email.localizedCaseInsensitiveContains(search)
+                || $0.lastMessage.message.localizedCaseInsensitiveContains(search)
         }
         .sorted { $0.lastMessage.timestamp > $1.lastMessage.timestamp }
     }
@@ -382,57 +327,91 @@ struct AdminMessengerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                TextField("Search by user name or email...", text: $search)
-                    .textFieldStyle(.roundedBorder)
+                AdminCard {
+                    HStack(spacing: 10) {
+                        Image(systemName: "envelope.fill")
+                            .font(.system(size: 22))
+                            .foregroundColor(AppTheme.brandPrimary)
+                        Text("Messenger Support")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(AdminPalette.textMain)
+                        Spacer()
+                        AdminBadge(
+                            text: "\(conversations.count) Active Chats",
+                            bg: AdminPalette.violetBg,
+                            fg: AppTheme.brandPrimary,
+                            radius: 12,
+                            fontSize: 12
+                        )
+                    }
+                    AdminSearchField(
+                        placeholder: "Search by user name or email...",
+                        text: $search
+                    )
+                }
 
                 if conversations.isEmpty {
-                    AdminEmptyState(message: "No user conversations yet.", systemImage: "envelope")
+                    AdminEmptyState(message: "No user conversations yet.")
                 }
 
                 ForEach(conversations) { conversation in
-                    NavigationLink(value: AdminChatRoute(
-                        userUid: conversation.userUid,
-                        name: conversation.name,
-                        email: conversation.email,
-                        isPremium: conversation.isPremium
-                    )) {
-                        AdminCard {
+                    Button {
+                        readThreadIds.insert(conversation.userUid)
+                        selectedRoute = AdminChatRoute(
+                            userUid: conversation.userUid,
+                            name: conversation.name,
+                            email: conversation.email,
+                            isPremium: conversation.isPremium
+                        )
+                    } label: {
+                        AdminCard(radius: 14, padding: 14) {
                             HStack(spacing: 12) {
                                 ZStack {
                                     Circle()
-                                        .fill(AppTheme.brandGradient)
-                                        .frame(width: 44, height: 44)
-                                    Text(String(conversation.name.prefix(1)).uppercased())
-                                        .font(.headline)
-                                        .foregroundColor(.white)
+                                        .fill(conversation.isPremium ? AdminPalette.amberBg : AdminPalette.slateBg)
+                                        .frame(width: 46, height: 46)
+                                    Image(systemName: "person.fill")
+                                        .font(.system(size: 22))
+                                        .foregroundColor(
+                                            conversation.isPremium
+                                                ? AdminPalette.amberText
+                                                : AdminPalette.textSlate
+                                        )
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(conversation.name)
-                                            .font(.subheadline.bold())
-                                            .foregroundColor(AppTheme.textPrimary)
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundColor(AdminPalette.textMain)
+                                            .lineLimit(1)
                                         if conversation.isPremium {
-                                            AdminStatusChip(text: "Premium", color: AppTheme.accentGold)
+                                            premiumBadge
                                         }
                                     }
                                     if !conversation.email.isEmpty {
                                         Text(conversation.email)
-                                            .font(.caption2)
-                                            .foregroundColor(AppTheme.textMuted)
+                                            .font(.system(size: 11))
+                                            .foregroundColor(AdminPalette.textSlate)
+                                            .lineLimit(1)
                                     }
                                     Text(conversation.lastMessage.message)
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textSecondary)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Color(light: 0x334155, dark: 0xCBD5E1))
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(AdminFormat.dateTime(conversation.lastMessage.timestamp))
-                                        .font(.caption2)
-                                        .foregroundColor(AppTheme.textMuted)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textMuted)
+                                VStack(alignment: .trailing, spacing: 5) {
+                                    Text(AdminFormat.timeOnly(conversation.lastMessage.timestamp))
+                                        .font(.system(size: 10))
+                                        .foregroundColor(AdminPalette.textSlate)
+                                    if conversation.unreadCount > 0 {
+                                        Text("\(conversation.unreadCount)")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(minWidth: 20, minHeight: 20)
+                                            .background(AppTheme.brandPrimary)
+                                            .clipShape(Circle())
+                                    }
                                 }
                             }
                         }
@@ -443,7 +422,7 @@ struct AdminMessengerView: View {
             .padding(16)
         }
         .background(AppTheme.background)
-        .navigationDestination(for: AdminChatRoute.self) { route in
+        .navigationDestination(item: $selectedRoute) { route in
             AdminChatThreadView(
                 userUid: route.userUid,
                 name: route.name,
@@ -451,21 +430,41 @@ struct AdminMessengerView: View {
                 isPremium: route.isPremium
             )
         }
-        .task { await repository.fetchSupportChats() }
+        .task {
+            await repository.fetchSupportChats()
+            await repository.fetchPayments()
+        }
         .refreshable { await repository.fetchSupportChats() }
+    }
+
+    private var premiumBadge: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "star.fill")
+                .font(.system(size: 9))
+                .foregroundColor(AdminPalette.amberText)
+            Text("Premium")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(Color(hex: 0xB45309))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(AdminPalette.amberBg)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
-struct AdminChatRoute: Hashable {
+struct AdminChatRoute: Hashable, Identifiable {
     let userUid: String
     let name: String
     let email: String
     let isPremium: Bool
+    var id: String { userUid }
 }
 
 struct AdminChatThreadView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
 
     let userUid: String
     let name: String
@@ -484,44 +483,105 @@ struct AdminChatThreadView: View {
             .sorted { $0.timestamp < $1.timestamp }
     }
 
+    private var canSend: Bool {
+        !isSending && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            // Fixed header (Android chat header)
+            HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(AdminPalette.textMain)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(name)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(AdminPalette.textMain)
+                            .lineLimit(1)
+                        if isPremium {
+                            HStack(spacing: 3) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundColor(AdminPalette.amberText)
+                                Text("Premium")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(Color(hex: 0xB45309))
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(AdminPalette.amberBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                    if !email.isEmpty {
+                        Text(email)
+                            .font(.system(size: 11))
+                            .foregroundColor(AdminPalette.textSlate)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(AppTheme.surface)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(AppTheme.border)
+                    .frame(height: 1)
+            }
+
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            Text(name)
-                                .font(.headline)
-                                .foregroundColor(AppTheme.textPrimary)
-                            if isPremium {
-                                AdminStatusChip(text: "⭐ Premium", color: AppTheme.accentGold)
-                            }
-                        }
-                        if !email.isEmpty {
-                            Text(email)
-                                .font(.caption)
-                                .foregroundColor(AppTheme.textSecondary)
-                        }
                         if let errorMessage { AdminErrorBanner(message: errorMessage) }
 
                         ForEach(messages) { message in
-                            HStack {
+                            HStack(alignment: .bottom) {
                                 if message.isFromAdmin { Spacer(minLength: 48) }
                                 VStack(alignment: message.isFromAdmin ? .trailing : .leading, spacing: 2) {
+                                    if !message.isFromAdmin && isPremium {
+                                        Text("⭐ Premium")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundColor(AdminPalette.amberText)
+                                    }
                                     Text(message.message)
-                                        .font(.subheadline)
-                                        .foregroundColor(message.isFromAdmin ? .white : AppTheme.textPrimary)
+                                        .font(.system(size: 14))
+                                        .foregroundColor(message.isFromAdmin ? .white : AdminPalette.textMain)
                                         .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
+                                        .padding(.vertical, 9)
                                         .background(
                                             message.isFromAdmin
-                                                ? AnyShapeStyle(AppTheme.brandGradient)
-                                                : AnyShapeStyle(AppTheme.surfaceVariant)
+                                                ? AppTheme.brandPrimary
+                                                : AppTheme.cardBackground
                                         )
-                                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                                    Text(AdminFormat.dateTime(message.timestamp))
-                                        .font(.caption2)
-                                        .foregroundColor(AppTheme.textMuted)
+                                        .clipShape(
+                                            UnevenRoundedRectangle(
+                                                topLeadingRadius: 16,
+                                                bottomLeadingRadius: message.isFromAdmin ? 16 : 4,
+                                                bottomTrailingRadius: message.isFromAdmin ? 4 : 16,
+                                                topTrailingRadius: 16
+                                            )
+                                        )
+                                        .shadow(color: Color.black.opacity(0.05), radius: 3, x: 0, y: 1)
+                                    HStack(spacing: 3) {
+                                        Text(AdminFormat.timeOnly(message.timestamp))
+                                            .font(.system(size: 10))
+                                            .foregroundColor(AppTheme.textMuted)
+                                        if message.isFromAdmin {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundColor(AppTheme.textMuted)
+                                        }
+                                    }
                                 }
                                 if !message.isFromAdmin { Spacer(minLength: 48) }
                             }
@@ -540,26 +600,40 @@ struct AdminChatThreadView: View {
             Divider()
             HStack(spacing: 10) {
                 TextField("Reply as Admin...", text: $reply, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13))
+                    .foregroundColor(AppTheme.textPrimary)
                     .lineLimit(1...4)
-                Button {
-                    sendReply()
-                } label: {
-                    if isSending {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "paperplane.fill")
-                            .font(.title3)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(AppTheme.cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 24))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+
+                Button { sendReply() } label: {
+                    ZStack {
+                        Circle()
+                            .fill(canSend ? AppTheme.brandPrimary : Color(hex: 0xCBD5E1))
+                            .frame(width: 48, height: 48)
+                        if isSending {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 18))
+                                .foregroundColor(.white)
+                        }
                     }
                 }
-                .disabled(isSending || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.plain)
+                .disabled(!canSend)
             }
             .padding(12)
             .background(AppTheme.surface)
         }
         .background(AppTheme.background)
-        .navigationTitle("Messenger Support")
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .task { await repository.fetchSupportChats() }
         .refreshable { await repository.fetchSupportChats() }
     }
@@ -585,7 +659,7 @@ struct AdminChatThreadView: View {
     }
 }
 
-// MARK: - Users (users + user_courses grant/revoke)
+// MARK: - Users (Android drawer me nahi hai; code rakha hai, menu se hidden)
 
 struct AdminUsersView: View {
     @EnvironmentObject private var repository: StoreRepository
@@ -608,15 +682,14 @@ struct AdminUsersView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let errorMessage { AdminErrorBanner(message: errorMessage) }
 
-                TextField("Search by user name or email...", text: $search)
-                    .textFieldStyle(.roundedBorder)
+                AdminSearchField(placeholder: "Search by user name or email...", text: $search)
 
                 if isLoading && users.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
                 } else if filtered.isEmpty {
-                    AdminEmptyState(message: "No users found.", systemImage: "person.2")
+                    AdminEmptyState(message: "No users found.")
                 }
 
                 ForEach(filtered) { user in
@@ -633,18 +706,18 @@ struct AdminUsersView: View {
                                 }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(user.name.isEmpty ? "Student" : user.name)
-                                        .font(.subheadline.bold())
-                                        .foregroundColor(AppTheme.textPrimary)
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(AdminPalette.textMain)
                                     Text(user.email)
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textSecondary)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(AdminPalette.textSlate)
                                     Text("\(user.role) • Quiz points: \(user.quizPoints)")
-                                        .font(.caption2)
+                                        .font(.system(size: 11))
                                         .foregroundColor(AppTheme.textMuted)
                                 }
                                 Spacer()
                                 if user.isAdmin {
-                                    AdminStatusChip(text: "ADMIN", color: AppTheme.brandPurple)
+                                    AdminBadge(text: "ADMIN", bg: AdminPalette.violetBg, fg: AppTheme.brandPurple, radius: 8)
                                 }
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
@@ -718,14 +791,14 @@ struct AdminUserDetailView: View {
 
                 AdminCard(title: user.name.isEmpty ? "Student" : user.name) {
                     Text(user.email)
-                        .font(.subheadline)
+                        .font(.system(size: 14))
                         .foregroundColor(AppTheme.textSecondary)
                         .textSelection(.enabled)
                     Text("Role: \(user.role) • Quiz points: \(user.quizPoints)")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundColor(AppTheme.textMuted)
                     Text("User ID: \(user.uid)")
-                        .font(.caption2)
+                        .font(.system(size: 11))
                         .foregroundColor(AppTheme.textMuted)
                         .textSelection(.enabled)
                 }
@@ -734,8 +807,8 @@ struct AdminUserDetailView: View {
                     if isLoading {
                         ProgressView()
                     } else if ownedCourseIds.isEmpty {
-                        Text("Is user ke paas koi course/app unlock nahi hai.")
-                            .font(.subheadline)
+                        Text("This user has no unlocked courses or apps.")
+                            .font(.system(size: 14))
                             .foregroundColor(AppTheme.textSecondary)
                     }
                     ForEach(ownedCourses) { course in
@@ -752,7 +825,7 @@ struct AdminUserDetailView: View {
                 AdminCard(title: "Grant Access") {
                     Menu {
                         if grantableCourses.isEmpty && grantableApps.isEmpty {
-                            Text("Sab kuch already granted hai")
+                            Text("Everything is already granted")
                         }
                         ForEach(grantableCourses) { course in
                             Button("🎓 \(course.title)") { grant(course.id, title: course.title) }
@@ -762,7 +835,7 @@ struct AdminUserDetailView: View {
                         }
                     } label: {
                         Label("Grant Course / App", systemImage: "plus.circle.fill")
-                            .font(.subheadline.bold())
+                            .font(.system(size: 14, weight: .bold))
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(AppTheme.brandPrimary)
@@ -781,17 +854,17 @@ struct AdminUserDetailView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.bold())
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundColor(AppTheme.textPrimary)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundColor(AppTheme.textSecondary)
             }
             Spacer()
             Button(role: .destructive) {
                 revoke(itemId, title: title)
             } label: {
-                Text("Revoke").font(.caption.bold())
+                Text("Revoke").font(.system(size: 12, weight: .bold))
             }
             .buttonStyle(.bordered)
         }
@@ -814,7 +887,7 @@ struct AdminUserDetailView: View {
         Task {
             do {
                 try await repository.adminGrantCourse(userId: user.uid, courseId: itemId)
-                successMessage = "\"\(title)\" grant ho gaya."
+                successMessage = "\"\(title)\" granted."
                 await loadOwned()
             } catch {
                 errorMessage = error.localizedDescription
@@ -826,7 +899,7 @@ struct AdminUserDetailView: View {
         Task {
             do {
                 try await repository.adminRevokeCourse(userId: user.uid, courseId: itemId)
-                successMessage = "\"\(title)\" revoke ho gaya."
+                successMessage = "\"\(title)\" revoked."
                 await loadOwned()
             } catch {
                 errorMessage = error.localizedDescription

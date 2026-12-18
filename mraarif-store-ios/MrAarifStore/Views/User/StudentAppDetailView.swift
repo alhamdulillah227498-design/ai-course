@@ -1,9 +1,9 @@
 import SwiftUI
 
-// Android app detail (Play Store jaisa): logo, developer, rating/downloads/
-// size/version, screenshots carousel, About expand, Similar Apps, share.
-// Download: iOS par APK install nahi hota — link browser me khulta hai,
-// Android note ke saath. Paid: Pay to Download -> payment sheet (UTR).
+// Android AppInsideDetailScreen order: top bar -> logo+title block ->
+// stats row -> CTA capsule (+ coupon link) -> Screenshots -> About ->
+// Similar Apps. Sticky bottom bar / price card nahi hai (audit §6).
+// Download link browser me khulta hai (iOS par APK install nahi hota).
 
 struct StudentAppDetailView: View {
     let app: StoreApp
@@ -11,13 +11,20 @@ struct StudentAppDetailView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showFullDescription = false
     @State private var showPayment = false
     @State private var showAuth = false
     @State private var pendingBuy = false
+    @State private var pendingDiscount = 0
+    @State private var showCoupon = false
     @State private var selectedScreenshot: String?
     @State private var downloadNote: String?
+    @State private var showPendingToast = false
+    @State private var searchExpanded = false
+    @State private var searchText = ""
+    @State private var selectedHighlight: HighlightItem?
 
     private var isOwned: Bool {
         repository.studentOwnsApp(app, user: auth.currentUser)
@@ -28,6 +35,8 @@ struct StudentAppDetailView: View {
         return repository.studentHasPendingPayment(itemId: app.id, user: user)
     }
 
+    private var isFreeApp: Bool { app.isFree || app.price <= 0 }
+
     private var similarApps: [StoreApp] {
         repository.storeApps.filter {
             $0.id != app.id && $0.isSoftware == app.isSoftware
@@ -35,40 +44,37 @@ struct StudentAppDetailView: View {
         }
     }
 
+    private var versionText: String {
+        let version = app.version.trimmingCharacters(in: .whitespaces)
+        if version.isEmpty { return "v1.0.0" }
+        return version.lowercased().hasPrefix("v") ? version : "v\(version)"
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                headerSection
-                statsSection
-                priceSection
-                if !app.screenshots.isEmpty {
-                    screenshotsSection
-                }
-                if !app.description.isEmpty {
-                    aboutSection
-                }
-                if !similarApps.isEmpty {
-                    similarSection
+        VStack(spacing: 0) {
+            topBar
+            if searchExpanded {
+                inDetailSearch
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        headerSection
+                        statsSection
+                        ctaSection
+                        screenshotsSection
+                        aboutSection
+                        tagPill
+                        if !similarApps.isEmpty {
+                            similarSection
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 100)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 120)
         }
         .background(AppTheme.background)
-        .navigationTitle(app.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if let shareUrl = StudentFormat.url(app.downloadUrl) {
-                    ShareLink(item: shareUrl) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            bottomBar
-        }
+        .navigationBarHidden(true)
         .sheet(isPresented: $showPayment) {
             StudentPaymentSheetView(
                 itemId: app.id,
@@ -83,6 +89,7 @@ struct StudentAppDetailView: View {
                 coupon20Qr: app.coupon20Qr,
                 coupon50Qr: app.coupon50Qr,
                 coupon100Qr: app.coupon100Qr,
+                initialDiscount: pendingDiscount,
                 onCoupon100Unlock: {
                     guard let user = auth.currentUser else { return }
                     StudentLocalStore.unlockAppWithCoupon100(
@@ -94,12 +101,29 @@ struct StudentAppDetailView: View {
         .sheet(isPresented: $showAuth) {
             AuthView()
         }
-        .sheet(item: Binding(
+        .sheet(isPresented: $showCoupon) {
+            StudentCouponSheet(
+                itemTitle: app.title,
+                placeholder: "e.g. APP20, APP50, FREE100",
+                invalidText: "Invalid coupon code for this app",
+                coupon20: app.coupon20,
+                coupon50: app.coupon50,
+                coupon100: app.coupon100
+            ) { discount in
+                pendingDiscount = discount
+                startBuy()
+            }
+        }
+        .fullScreenCover(item: Binding(
             get: { selectedScreenshot.map { StudentScreenshotItem(url: $0) } },
             set: { selectedScreenshot = $0?.url }
         )) { item in
             StudentScreenshotViewer(screenshots: app.screenshots,
                                     startUrl: item.url)
+        }
+        .sheet(item: $selectedHighlight) { item in
+            StudentHighlightViewer(highlights: repository.highlights,
+                                   startId: item.id)
         }
         .alert("Download", isPresented: Binding(
             get: { downloadNote != nil },
@@ -108,6 +132,10 @@ struct StudentAppDetailView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(downloadNote ?? "")
+        }
+        .alert("Payment under review. Admin will approve shortly!",
+               isPresented: $showPendingToast) {
+            Button("OK", role: .cancel) {}
         }
         .onChange(of: auth.currentUser) { user in
             if user != nil && pendingBuy {
@@ -125,110 +153,316 @@ struct StudentAppDetailView: View {
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Top bar (audit §6.1)
+
+    private var topBar: some View {
+        HStack(spacing: 4) {
+            Button {
+                if searchExpanded {
+                    searchExpanded = false
+                    searchText = ""
+                } else {
+                    dismiss()
+                }
+            } label: {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(width: 42, height: 42)
+            }
+            .buttonStyle(.plain)
+
+            if searchExpanded {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(AppTheme.brandPrimary)
+                    TextField("Search apps, courses, highlights...",
+                              text: $searchText)
+                        .font(.system(size: 13))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(AppTheme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(AppTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 20,
+                                            style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(AppTheme.border, lineWidth: 1)
+                )
+            } else {
+                Text(app.title)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+                ShareLink(
+                    item: shareText,
+                    subject: Text("\(app.title) Download & Update Link")
+                ) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 22))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(width: 42, height: 42)
+                }
+                Button {
+                    searchExpanded = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 24))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(width: 42, height: 42)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+    }
+
+    private var shareText: String {
+        "Check out \(app.title): \(app.downloadUrl)"
+    }
+
+    // MARK: - Header (audit §6.2)
 
     private var headerSection: some View {
-        HStack(alignment: .top, spacing: 14) {
-            StudentRemoteImage(
-                urlString: app.logo,
-                systemFallback: app.isSoftware ? "laptopcomputer" : "square.grid.2x2.fill"
-            )
-            .frame(width: 84, height: 84)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(app.title)
-                    .font(.title3.bold())
-                    .foregroundStyle(AppTheme.textPrimary)
-                Text("MrAarif Official")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(AppTheme.brandPrimary)
-                Text(app.category)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                if isOwned && !(app.isFree || app.price <= 0) {
-                    StudentBadge(text: "Purchased ✓")
-                } else if isPending {
-                    StudentBadge(text: "Verification Pending",
-                                 color: AppTheme.accentGold)
+        HStack(alignment: .top, spacing: 16) {
+            ZStack {
+                Color(hex: 0xF3F4F6)
+                if app.logo.isEmpty {
+                    Text(String(app.title.prefix(1)).uppercased())
+                        .font(.system(size: 32, weight: .black))
+                        .foregroundStyle(StudentAndroidUI.greenDownload)
+                } else {
+                    StudentRemoteImage(urlString: app.logo,
+                                       systemFallback: app.isSoftware
+                                           ? "laptopcomputer"
+                                           : "square.grid.2x2.fill")
                 }
+            }
+            .frame(width: 76, height: 76)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color(hex: 0xE5E7EB), lineWidth: 1)
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text(app.category.isEmpty ? "MrAarif Official" : app.category)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(StudentAndroidUI.greenDownload)
+                priceLine
+                Text("Validity : Lifetime")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(StudentAndroidUI.green16)
             }
             Spacer()
         }
         .padding(.top, 8)
     }
 
+    @ViewBuilder
+    private var priceLine: some View {
+        if isFreeApp {
+            Text("Free • \(versionText)")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(StudentAndroidUI.green22)
+        } else {
+            HStack(spacing: 6) {
+                Text(StudentFormat.price(app.price))
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text("• \(versionText)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.textSecondary)
+                if app.effectiveOriginalPrice > app.price {
+                    Text(StudentFormat.price(app.effectiveOriginalPrice))
+                        .font(.system(size: 11))
+                        .strikethrough()
+                        .foregroundStyle(StudentAndroidUI.strikeGrey)
+                }
+                if app.effectiveDiscountPercent > 0 {
+                    StudentAndroidDiscountPill(
+                        percent: app.effectiveDiscountPercent)
+                }
+            }
+        }
+    }
+
+    // MARK: - Stats row (audit §6.3, card nahi)
+
     private var statsSection: some View {
         HStack(spacing: 0) {
-            statItem(value: app.rating, label: "★ Rating")
-            divider
-            statItem(value: app.downloadsCount, label: "Downloads")
-            divider
-            statItem(value: app.size, label: "Size")
-            divider
-            statItem(value: app.version, label: "Version")
+            statColumn {
+                Text("\(app.rating) ★")
+                    .font(.system(size: 14, weight: .bold))
+                Text("\(StudentFormat.compactCount(app.opensCount)) reviews")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            statDivider
+            statColumn {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(app.size.isEmpty ? "31 MB" : app.size)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            statDivider
+            statColumn {
+                Text("3+")
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .stroke(AppTheme.textSecondary, lineWidth: 1)
+                    )
+                Text("Rated for 3+")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            statDivider
+            statColumn {
+                Text(app.downloadsCount)
+                    .font(.system(size: 14, weight: .bold))
+                Text("Downloads")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
         }
-        .padding(.vertical, 14)
-        .studentCard()
+        .foregroundStyle(AppTheme.textPrimary)
     }
 
-    private var divider: some View {
-        Rectangle()
-            .fill(AppTheme.border)
-            .frame(width: 1, height: 36)
-    }
-
-    private func statItem(value: String, label: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(.subheadline.bold())
-                .foregroundStyle(AppTheme.textPrimary)
-                .lineLimit(1)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textSecondary)
+    private func statColumn<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 3) {
+            content()
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var priceSection: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                StudentPriceRow(price: app.price,
-                                originalPrice: app.effectiveOriginalPrice,
-                                discountPercent: app.effectiveDiscountPercent,
-                                isFree: app.isFree,
-                                fontSize: 22)
-                Text("Validity : Lifetime")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-            }
-            Spacer()
-            Text(app.isSoftware ? "PC Tools" : "Android App")
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.textSecondary)
-        }
-        .padding(16)
-        .studentCard()
+    private var statDivider: some View {
+        Rectangle()
+            .fill(AppTheme.border)
+            .frame(width: 1, height: 28)
     }
 
+    // MARK: - CTA (audit §6.4: content ke andar capsule + coupon link)
+
+    private var ctaSection: some View {
+        VStack(spacing: 8) {
+            Button {
+                if isPending && !isOwned {
+                    showPendingToast = true
+                } else if isOwned {
+                    startDownload()
+                } else {
+                    pendingDiscount = 0
+                    startBuy()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: ctaIcon)
+                        .font(.system(size: 18, weight: .bold))
+                    Text(ctaTitle)
+                        .font(.system(size: 14, weight: .bold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(ctaColor)
+                .clipShape(RoundedRectangle(cornerRadius: 24,
+                                            style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if !isFreeApp && !isOwned {
+                Button {
+                    showCoupon = true
+                } label: {
+                    Text("🎟️ Use coupon code")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(StudentAndroidUI.greenDownload)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var ctaTitle: String {
+        if isPending && !isOwned {
+            return "Verification Pending ⏳ (Admin Will Approve)"
+        }
+        return isOwned ? "Download" : "Pay to Download"
+    }
+
+    private var ctaIcon: String {
+        if isPending && !isOwned { return "clock.fill" }
+        return isOwned ? "arrow.down.circle.fill" : "creditcard.fill"
+    }
+
+    private var ctaColor: Color {
+        if isPending && !isOwned { return StudentAndroidUI.amberDark }
+        return isOwned
+            ? StudentAndroidUI.greenDownload : StudentAndroidUI.violet
+    }
+
+    private func startBuy() {
+        if auth.currentUser == nil {
+            pendingBuy = true
+            showAuth = true
+        } else {
+            showPayment = true
+        }
+    }
+
+    private func startDownload() {
+        guard let url = StudentFormat.url(app.downloadUrl) else {
+            downloadNote = "Download link is not available yet. Please ask admin in support chat."
+            return
+        }
+        openURL(url)
+    }
+
+    // MARK: - Screenshots (audit §6.6: section hamesha, 130x220 r14)
+
     private var screenshotsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Screenshots (\(app.screenshots.count))")
-                .font(.headline)
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(AppTheme.textPrimary)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     ForEach(app.screenshots, id: \.self) { shot in
                         Button {
                             selectedScreenshot = shot
                         } label: {
                             StudentRemoteImage(urlString: shot,
                                                systemFallback: "photo.fill")
-                                .frame(width: 150, height: 270)
+                                .frame(width: 130, height: 220)
                                 .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 16,
-                                                            style: .continuous))
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: 14, style: .continuous))
+                                .shadow(color: .black.opacity(0.08),
+                                        radius: 6, x: 0, y: 2)
                         }
                         .buttonStyle(.plain)
                     }
@@ -237,30 +471,63 @@ struct StudentAppDetailView: View {
         }
     }
 
+    // MARK: - About (audit §6.8-§6.9, card nahi)
+
+    private var aboutText: String {
+        app.description.isEmpty
+            ? "Simple. Reliable. Private.\nEnjoy high quality features and unlimited premium tools."
+            : app.description
+    }
+
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("About this \(app.isSoftware ? "software" : "app")")
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-            Text(app.description)
-                .font(.subheadline)
+            HStack {
+                Text("About this app")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Button {
+                    showFullDescription.toggle()
+                } label: {
+                    Image(systemName: showFullDescription
+                          ? "chevron.up" : "arrow.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+            }
+            Text(aboutText)
+                .font(.system(size: 13))
                 .foregroundStyle(AppTheme.textSecondary)
-                .lineLimit(showFullDescription ? nil : 5)
-            Button(showFullDescription ? "Show less" : "Read more") {
+                .lineLimit(showFullDescription ? nil : 3)
+            Button(showFullDescription ? "Show less" : "...more") {
                 showFullDescription.toggle()
             }
-            .font(.subheadline.bold())
-            .foregroundStyle(AppTheme.brandPrimary)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(AppTheme.textPrimary)
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .studentCard()
     }
+
+    private var tagPill: some View {
+        Text("#1 top free in \(app.category.isEmpty ? "Tools" : app.category)")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(AppTheme.textSecondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.border, lineWidth: 1)
+            )
+    }
+
+    // MARK: - Similar Apps (audit §6.10)
 
     private var similarSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Similar Apps")
-                .font(.headline)
+                .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(AppTheme.textPrimary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
@@ -268,7 +535,7 @@ struct StudentAppDetailView: View {
                         NavigationLink {
                             StudentAppDetailView(app: similar)
                         } label: {
-                            StudentAppCard(app: similar, width: 160)
+                            similarCard(similar)
                         }
                         .buttonStyle(.plain)
                     }
@@ -277,52 +544,231 @@ struct StudentAppDetailView: View {
         }
     }
 
-    private var bottomBar: some View {
-        VStack(spacing: 6) {
-            if isPending {
-                StudentPrimaryButton(
-                    title: "Verification Pending ⏳ (Admin Will Approve)",
-                    systemImage: "clock.badge.checkmark.fill",
-                    isEnabled: false
-                ) {}
-            } else if isOwned {
-                StudentPrimaryButton(title: "Download",
-                                     systemImage: "arrow.down.circle.fill") {
-                    startDownload()
+    private func similarCard(_ similar: StoreApp) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                Color(hex: 0xF3F4F6)
+                if similar.logo.isEmpty {
+                    Text(String(similar.title.prefix(1)).uppercased())
+                        .font(.system(size: 32, weight: .black))
+                        .foregroundStyle(StudentAndroidUI.greenDownload)
+                } else {
+                    StudentRemoteImage(urlString: similar.logo,
+                                       systemFallback: "square.grid.2x2.fill")
                 }
+            }
+            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Text(similar.title)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+                .lineLimit(1)
+                .multilineTextAlignment(.leading)
+            if similar.isFree || similar.price <= 0 {
+                Text("Free")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(StudentAndroidUI.green22)
             } else {
-                StudentPrimaryButton(
-                    title: "Pay to Download: \(StudentFormat.price(app.price))",
-                    systemImage: "cart.fill"
-                ) {
-                    if auth.currentUser == nil {
-                        pendingBuy = true
-                        showAuth = true
-                    } else {
-                        showPayment = true
+                Text(StudentFormat.price(similar.price))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .frame(width: 120)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.06), radius: 6, x: 0, y: 2)
+        .contentShape(Rectangle())
+    }
+
+    // MARK: - In-detail search (audit §6.14)
+
+    private var searchQuery: String {
+        searchText.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    private var searchApps: [StoreApp] {
+        repository.storeApps.filter {
+            $0.title.lowercased().contains(searchQuery)
+                || $0.category.lowercased().contains(searchQuery)
+        }
+    }
+
+    private var searchCourses: [Course] {
+        repository.courses.filter {
+            $0.title.lowercased().contains(searchQuery)
+                || $0.categoryName.lowercased().contains(searchQuery)
+        }
+    }
+
+    private var searchHighlights: [HighlightItem] {
+        repository.highlights.filter {
+            $0.title.lowercased().contains(searchQuery)
+        }
+    }
+
+    @ViewBuilder
+    private var inDetailSearch: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if searchQuery.isEmpty {
+                    Text("Type to search apps, courses, stories & highlights")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 32)
+                } else if searchApps.isEmpty && searchCourses.isEmpty
+                            && searchHighlights.isEmpty {
+                    Text("No results found for '\(searchText)'")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 32)
+                } else {
+                    if !searchApps.isEmpty {
+                        searchTitle("📱 Apps & Software (\(searchApps.count))")
+                        ForEach(searchApps) { result in
+                            NavigationLink {
+                                StudentAppDetailView(app: result)
+                            } label: {
+                                searchAppRow(result)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if !searchCourses.isEmpty {
+                        searchTitle("🎓 Courses (\(searchCourses.count))")
+                        ForEach(searchCourses) { course in
+                            NavigationLink {
+                                StudentCourseDetailView(course: course)
+                            } label: {
+                                searchCourseRow(course)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if !searchHighlights.isEmpty {
+                        searchTitle("✨ Highlights (\(searchHighlights.count))")
+                        ForEach(searchHighlights) { item in
+                            Button {
+                                selectedHighlight = item
+                            } label: {
+                                searchHighlightRow(item)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
-            Text("iPhone par APK install nahi hota — download link browser me khulega, file Android phone / PC par use karo.")
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textMuted)
-                .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .padding(.bottom, 100)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
     }
 
-    private func startDownload() {
-        guard let url = StudentFormat.url(app.downloadUrl) else {
-            downloadNote = "Download link abhi available nahi hai. Admin se support chat me poochho."
-            return
+    private func searchTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(AppTheme.textPrimary)
+    }
+
+    private func searchRowShell<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: 12) {
+            content()
         }
-        openURL(url)
+        .padding(12)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
+
+    private func searchAppRow(_ result: StoreApp) -> some View {
+        searchRowShell {
+            StudentRemoteImage(urlString: result.logo,
+                               systemFallback: "square.grid.2x2.fill")
+                .frame(width: 44, height: 44)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10,
+                                            style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text(result.isSoftware
+                     ? "💻 Software • \(result.category)"
+                     : "📱 App • \(result.category)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Spacer()
+            Text(result.isFree || result.price <= 0
+                 ? "Free" : StudentFormat.price(result.price))
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(result.isFree || result.price <= 0
+                                 ? StudentAndroidUI.green22
+                                 : AppTheme.textPrimary)
+        }
+    }
+
+    private func searchCourseRow(_ course: Course) -> some View {
+        searchRowShell {
+            Image(systemName: "play.circle.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(AppTheme.brandPrimary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(course.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text("Course • \(course.categoryName)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Spacer()
+        }
+    }
+
+    private func searchHighlightRow(_ item: HighlightItem) -> some View {
+        searchRowShell {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(StudentAndroidUI.lavenderBg)
+                    .frame(width: 44, height: 44)
+                Image(systemName: "star.fill")
+                    .foregroundStyle(AppTheme.brandPrimary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title.isEmpty ? "Creator Highlight" : item.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text("Story / Highlight • \(item.viewsCount) views • \(item.likesCount) likes")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Spacer()
+        }
     }
 }
 
-// MARK: - Screenshot fullscreen viewer
+// MARK: - Screenshot fullscreen viewer (audit §6.7)
 
 struct StudentScreenshotItem: Identifiable {
     let url: String
@@ -333,51 +779,97 @@ struct StudentScreenshotViewer: View {
     let screenshots: [String]
     let startUrl: String
     @Environment(\.dismiss) private var dismiss
-    @State private var selection: String = ""
+    @State private var index = 0
 
     var body: some View {
-        NavigationStack {
-            TabView(selection: $selection) {
-                ForEach(screenshots, id: \.self) { shot in
-                    StudentRemoteImage(urlString: shot,
-                                       systemFallback: "photo.fill",
-                                       contentMode: .fit)
-                        .tag(shot)
-                        .padding()
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 12) {
+                HStack {
+                    Text("\(index + 1) / \(screenshots.count)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
                 }
-            }
-            .tabViewStyle(.page)
-            .background(Color.black)
-            .navigationTitle("Screenshots")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Band karo") { dismiss() }
+                .padding(.horizontal, 16)
+
+                ZStack {
+                    if screenshots.indices.contains(index) {
+                        StudentRemoteImage(urlString: screenshots[index],
+                                           systemFallback: "photo.fill",
+                                           contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 16,
+                                                        style: .continuous))
+                            .padding(.horizontal, 48)
+                    }
+                    HStack {
+                        Button {
+                            if index > 0 { index -= 1 }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 32, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(index == 0)
+                        .opacity(index == 0 ? 0.3 : 1)
+                        Spacer()
+                        Button {
+                            if index < screenshots.count - 1 { index += 1 }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 32, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(index >= screenshots.count - 1)
+                        .opacity(index >= screenshots.count - 1 ? 0.3 : 1)
+                    }
+                    .padding(.horizontal, 8)
                 }
+                Spacer()
             }
-            .onAppear {
-                selection = startUrl
-            }
+            .padding(.vertical, 12)
+        }
+        .onAppear {
+            index = screenshots.firstIndex(of: startUrl) ?? 0
         }
     }
 }
 
-// MARK: - Shared Apps / Software list (Android ek hi screen, isSoftware filter)
+// MARK: - Shared Apps / Software list (audit §5, ek hi screen)
 
 struct StudentAppsListView: View {
     let isSoftware: Bool
 
     @EnvironmentObject private var repository: StoreRepository
-    @State private var searchText = ""
-    @State private var selectedCategory = "All"
+    /// Shell header search (ContentView) — in-screen duplicate
+    /// search field/navigationTitle hata diya (integration fix).
+    @Environment(\.studentShellSearch) private var shellSearch: String
+    @State private var selectedCategory = "Recent"
+    @State private var sortMode = "Latest"
 
     private var allApps: [StoreApp] {
         isSoftware ? repository.softwareApps : repository.regularApps
     }
 
     private var categoryChips: [(name: String, count: Int)] {
-        var chips: [(name: String, count: Int)] = [("All", allApps.count)]
-        let dbNames = repository.appCategories.map(\.name)
+        var chips: [(name: String, count: Int)] = [
+            ("Recent", allApps.count),
+            ("Free", allApps.filter { $0.isFree || $0.price <= 0 }.count)
+        ]
+        let dbNames = repository.categories
+            .filter { $0.type == "APP" || $0.type == "SOFTWARE" || $0.type == "BOTH" }
+            .map(\.name)
         let presentNames = Set(allApps.map(\.category)).filter { !$0.isEmpty }
         let ordered = dbNames.filter { presentNames.contains($0) }
             + presentNames.subtracting(dbNames).sorted()
@@ -392,10 +884,12 @@ struct StudentAppsListView: View {
 
     private var filteredApps: [StoreApp] {
         var result = allApps
-        if selectedCategory != "All" {
+        if selectedCategory == "Free" {
+            result = result.filter { $0.isFree || $0.price <= 0 }
+        } else if selectedCategory != "Recent" {
             result = result.filter { $0.category == selectedCategory }
         }
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        let query = shellSearch.trimmingCharacters(in: .whitespaces).lowercased()
         if !query.isEmpty {
             result = result.filter {
                 $0.title.lowercased().contains(query)
@@ -403,63 +897,112 @@ struct StudentAppsListView: View {
                     || $0.description.lowercased().contains(query)
             }
         }
+        switch sortMode {
+        case "Top":
+            result.sort { (Double($0.rating) ?? 0) > (Double($1.rating) ?? 0) }
+        case "A-Z":
+            result.sort {
+                $0.title.localizedCaseInsensitiveCompare($1.title)
+                    == .orderedAscending
+            }
+        default:
+            result.sort { $0.timestamp > $1.timestamp }
+        }
         return result
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                StudentSearchField(
-                    text: $searchText,
-                    placeholder: isSoftware
-                        ? "Search software, PC tools…"
-                        : "Search apps, tools…"
-                )
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+        VStack(spacing: 0) {
+            // Title + search shell header deta hai; filtering
+            // shellSearch se hoti hai.
+            VStack(spacing: 10) {
+                StudentAndroidChips(categories: categoryChips,
+                                    selected: $selectedCategory,
+                                    reselectToRecent: true)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+            .background(AppTheme.background)
 
-                StudentCategoryChips(categories: categoryChips,
-                                     selected: $selectedCategory)
-
-                Text("Showing \(filteredApps.count) \(isSoftware ? "software" : "apps")")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .padding(.horizontal, 16)
-
-                if repository.isRefreshing && allApps.isEmpty {
-                    StudentLoadingRow()
-                } else if filteredApps.isEmpty {
-                    StudentEmptyState(
-                        systemImage: isSoftware ? "laptopcomputer" : "square.grid.2x2.fill",
-                        title: searchText.isEmpty
-                            ? "Abhi kuch available nahi hai"
-                            : "No results found for '\(searchText)'",
-                        detail: "Neeche kheench kar refresh karo."
-                    )
-                } else {
-                    LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: 12),
-                                  GridItem(.flexible(), spacing: 12)],
-                        spacing: 12
-                    ) {
-                        ForEach(filteredApps) { app in
-                            NavigationLink {
-                                StudentAppDetailView(app: app)
-                            } label: {
-                                StudentAppCard(app: app)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    sortingRow
+                    if filteredApps.isEmpty {
+                        Text(shellSearch.trimmingCharacters(in: .whitespaces).isEmpty
+                             ? "No apps published yet."
+                             : "No apps found matching '\(shellSearch)'")
+                            .font(.system(size: 14))
+                            .foregroundStyle(StudentAndroidUI.slateText)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                            .padding(40)
+                    } else {
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 14),
+                                      GridItem(.flexible(), spacing: 14)],
+                            spacing: 14
+                        ) {
+                            ForEach(filteredApps) { app in
+                                NavigationLink {
+                                    StudentAppDetailView(app: app)
+                                } label: {
+                                    StudentAndroidAppCard(app: app)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 16)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 100)
             }
-            .padding(.bottom, 24)
         }
         .background(AppTheme.background)
-        .navigationTitle(isSoftware ? "Software" : "App")
+        // navigationTitle nahi — shell header title deta hai.
+        // Pushed (Home "All") par NavigationStack back button aayega.
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await repository.refresh()
+        }
+    }
+
+    // Audit §5.3: "Showing {n} apps" (software par bhi apps) + sort pills.
+    private var sortingRow: some View {
+        HStack(spacing: 6) {
+            Text("Showing \(filteredApps.count) apps")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+            Spacer()
+            ForEach(["Latest", "Top", "A-Z"], id: \.self) { mode in
+                let isActive = sortMode == mode
+                Button {
+                    sortMode = mode
+                } label: {
+                    Text(mode)
+                        .font(.system(size: 11,
+                                      weight: isActive ? .bold : .medium))
+                        .foregroundStyle(isActive
+                                         ? AppTheme.brandPrimary
+                                         : Color(hex: 0x475569))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(isActive
+                                    ? StudentAndroidUI.lavenderBg
+                                    : Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 8,
+                                                    style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8,
+                                             style: .continuous)
+                                .stroke(isActive
+                                        ? AppTheme.brandPrimary
+                                        : StudentAndroidUI.slateBorder,
+                                        lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }

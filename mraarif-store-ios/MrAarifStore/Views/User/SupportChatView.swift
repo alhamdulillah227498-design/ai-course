@@ -1,12 +1,15 @@
 import SwiftUI
 
-// Android SupportChatScreen: user <-> admin direct chat, premium badge,
-// har message ke baad 15-second cooldown, polling refresh (Realtime nahi).
+// Android SupportChatScreen (audit §13): top bar + Official badge +
+// Premium pill, notice strip (English + Hindi), intro card, bubbles
+// tail corner ke saath, 15-second cooldown amber box, polling refresh.
 
 struct SupportChatView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
 
+    @StateObject private var network = StudentNetworkMonitor()
     @State private var draft = ""
     @State private var isSending = false
     @State private var sendError: String?
@@ -26,7 +29,9 @@ struct SupportChatView: View {
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            topBar
+            noticeStrip
             if auth.currentUser == nil {
                 guestView
             } else {
@@ -34,14 +39,12 @@ struct SupportChatView: View {
             }
         }
         .background(AppTheme.background)
-        .navigationTitle("Support Chat")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(true)
         .sheet(isPresented: $showAuth) {
             AuthView()
         }
         .task {
             await repository.fetchSupportChats()
-            // Polling refresh (Android sync jaisa) — screen khuli ho tab tak
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 if Task.isCancelled { break }
@@ -50,35 +53,151 @@ struct SupportChatView: View {
         }
     }
 
+    // Audit §13.1 top bar.
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [AppTheme.brandPurple, AppTheme.brandPrimary],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 42, height: 42)
+                Image(systemName: "headphones")
+                    .font(.system(size: 22))
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Support Chat")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text("Official")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(AppTheme.brandPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(StudentAndroidUI.lavenderBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 6,
+                                                    style: .continuous))
+                }
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(StudentAndroidUI.green22)
+                        .frame(width: 7, height: 7)
+                    Text("Online • Instant Replies")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+            Spacer()
+            if isPremium {
+                HStack(spacing: 4) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(StudentAndroidUI.amberDark)
+                    Text("Premium")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color(hex: 0xB45309))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color(hex: 0xFEF3C7))
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AppTheme.surface)
+    }
+
+    // Audit §13.2 notice strip (dono lines exact).
+    private var noticeStrip: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Please wait 15 seconds after sending 1 message to send another")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+            Text("1 मैसेज भेजने के बाद 15 सेकंड्स का वेट करें तभी दूसरा मैसेज भेज पाएंगे")
+                .font(.system(size: 12))
+                .foregroundStyle(AppTheme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(AppTheme.surface)
+    }
+
     private var guestView: some View {
         VStack(spacing: 16) {
-            StudentEmptyState(
-                systemImage: "bubble.left.and.bubble.right.fill",
-                title: "Direct Line with Admin Support",
-                detail: "Support chat ke liye pehle login karo, taaki admin aapko reply kar sake."
-            )
+            introCard
             StudentPrimaryButton(title: "Login / Sign Up",
                                  systemImage: "person.fill") {
                 showAuth = true
             }
-            .padding(.horizontal, 32)
             Spacer()
         }
-        .padding(.top, 40)
+        .padding(16)
+    }
+
+    // Audit §13.4 intro card.
+    private var introCard: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "shield.fill")
+                .font(.system(size: 32))
+                .foregroundStyle(AppTheme.brandPrimary)
+            Text("Direct Line with Admin Support")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+            Text("Need help with courses, app downloads, or payments? Leave a message here and our admin team will reply directly.")
+                .font(.system(size: 12))
+                .foregroundStyle(AppTheme.textSecondary)
+                .multilineTextAlignment(.center)
+            if isPremium {
+                Text("⭐ Premium Member: High Priority Support")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color(hex: 0xB45309))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: 0xFEF3C7))
+                    .clipShape(RoundedRectangle(cornerRadius: 8,
+                                                style: .continuous))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(16)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
     private var chatView: some View {
         VStack(spacing: 0) {
-            headerBar
+            if !network.isOnline {
+                offlineBanner
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 10) {
+                        introCard
                         if messages.isEmpty {
-                            StudentEmptyState(
-                                systemImage: "bubble.left.and.bubble.right.fill",
-                                title: "No messages yet. Send a message to start chatting!"
-                            )
-                            .padding(.top, 40)
+                            Text("No messages yet. Send a message to start chatting!")
+                                .font(.system(size: 13))
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
                         }
                         ForEach(messages) { message in
                             messageBubble(message)
@@ -102,112 +221,164 @@ struct SupportChatView: View {
             }
             if let sendError {
                 Text(sendError)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.accentCoral)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xDC2626))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 4)
             }
             if cooldownSeconds > 0 {
-                Text("Please wait \(cooldownSeconds)s before sending your next message.")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 4)
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(StudentAndroidUI.amberDark)
+                    Text("Please wait \(cooldownSeconds)s before sending your next message.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(hex: 0x92400E))
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(hex: 0xFFFBEB))
+                .clipShape(RoundedRectangle(cornerRadius: 10,
+                                            style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color(hex: 0xFDE68A), lineWidth: 1)
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             }
             inputBar
         }
     }
 
-    private var headerBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(AppTheme.brandGradient)
-                        .frame(width: 40, height: 40)
-                    Image(systemName: "shield.fill")
-                        .foregroundStyle(.white)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Admin Support 🛡️")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Text("Online • Instant Replies")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.accentSuccess)
-                }
-                Spacer()
-                Button {
-                    Task { await repository.fetchSupportChats() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .foregroundStyle(AppTheme.brandPrimary)
-                }
+    // Audit §13.3 offline banner.
+    private var offlineBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 20))
+                .foregroundStyle(Color(hex: 0xDC2626))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("You're offline")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x991B1B))
+                Text("Connect to internet to send messages")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: 0xB91C1C))
             }
-            if isPremium {
-                Text("⭐ Premium Member: High Priority Support")
-                    .font(.caption.bold())
-                    .foregroundStyle(AppTheme.accentGold)
+            Spacer()
+            Button("Retry") {
+                Task { await repository.fetchSupportChats() }
             }
-            Text("Please wait 15 seconds after sending 1 message to send another")
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textMuted)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(Color(hex: 0xDC2626))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(AppTheme.surface)
+        .padding(12)
+        .background(Color(hex: 0xFEE2E2))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color(hex: 0xFCA5A5), lineWidth: 1)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
     }
 
+    // Audit §13.6-§13.7 bubble + clock time + check.
     private func messageBubble(_ message: SupportChatMessage) -> some View {
         let isMine = !message.isFromAdmin
         return HStack {
             if isMine { Spacer(minLength: 48) }
-            VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
-                Text(message.message)
-                    .font(.subheadline)
-                    .foregroundStyle(isMine ? .white : AppTheme.textPrimary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        isMine
-                            ? AnyShapeStyle(AppTheme.brandGradient)
-                            : AnyShapeStyle(AppTheme.surfaceVariant)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                Text(StudentFormat.timeAgo(millis: message.timestamp))
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textMuted)
+            VStack(alignment: isMine ? .trailing : .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !isMine {
+                        Text("Admin Support 🛡️")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AppTheme.brandPrimary)
+                    }
+                    Text(message.message)
+                        .font(.system(size: 14))
+                        .foregroundStyle(isMine ? .white : AppTheme.textPrimary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(isMine
+                            ? AppTheme.brandPrimary
+                            : AppTheme.surfaceVariant)
+                .clipShape(UnevenRoundedRectangle(
+                    topLeadingRadius: 18,
+                    bottomLeadingRadius: isMine ? 18 : 4,
+                    bottomTrailingRadius: isMine ? 4 : 18,
+                    topTrailingRadius: 18,
+                    style: .continuous
+                ))
+                .frame(maxWidth: 290,
+                       alignment: isMine ? .trailing : .leading)
+                HStack(spacing: 4) {
+                    Text(clockTime(millis: message.timestamp))
+                        .font(.system(size: 10))
+                        .foregroundStyle(AppTheme.textSecondary)
+                    if isMine {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x94A3B8))
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
             }
             if !isMine { Spacer(minLength: 48) }
         }
     }
 
+    private func clockTime(millis: Int64) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "hh:mm a"
+        return formatter.string(
+            from: Date(timeIntervalSince1970: Double(millis) / 1000))
+    }
+
+    // Audit §13.9 input bar.
     private var inputBar: some View {
-        HStack(spacing: 10) {
-            TextField("Type your message…", text: $draft, axis: .vertical)
+        HStack(spacing: 8) {
+            TextField(network.isOnline
+                      ? "Ask admin a question..."
+                      : "You're offline. Connect to send messages",
+                      text: $draft, axis: .vertical)
+                .font(.system(size: 13))
+                .foregroundStyle(network.isOnline
+                                 ? AppTheme.textPrimary
+                                 : Color(hex: 0xDC2626))
                 .lineLimit(1...4)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(AppTheme.chipBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.vertical, 12)
+                .background(Color(light: 0xF8FAFC, dark: 0x1E1E34))
+                .clipShape(RoundedRectangle(cornerRadius: 24,
+                                            style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(Color(light: 0xE2E8F0, dark: 0x33334D),
+                                lineWidth: 1)
+                )
             Button {
                 send()
             } label: {
                 ZStack {
                     Circle()
                         .fill(canSend
-                              ? AnyShapeStyle(AppTheme.brandGradient)
-                              : AnyShapeStyle(Color.gray.opacity(0.4)))
-                        .frame(width: 46, height: 46)
+                              ? AppTheme.brandPrimary
+                              : Color(hex: 0x94A3B8))
+                        .frame(width: 48, height: 48)
                     if isSending {
                         ProgressView()
                             .tint(.white)
                     } else if cooldownSeconds > 0 {
                         Text("\(cooldownSeconds)s")
-                            .font(.caption.bold())
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                     } else {
                         Image(systemName: "paperplane.fill")
+                            .font(.system(size: 20))
                             .foregroundStyle(.white)
                     }
                 }
@@ -215,13 +386,12 @@ struct SupportChatView: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .padding(12)
+        .background(AppTheme.surface)
     }
 
     private var canSend: Bool {
-        !isSending && cooldownSeconds == 0
+        !isSending && cooldownSeconds == 0 && network.isOnline
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -239,7 +409,7 @@ struct SupportChatView: View {
                 draft = ""
                 startCooldown()
             } catch {
-                sendError = "Message nahi gaya: \(error.localizedDescription). Connect to internet to send messages."
+                sendError = "Message could not be sent: \(error.localizedDescription). Connect to internet to send messages."
             }
             isSending = false
         }

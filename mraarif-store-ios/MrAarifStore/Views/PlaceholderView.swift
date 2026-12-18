@@ -6,7 +6,7 @@ import SwiftUI
 struct PlaceholderView: View {
     let title: String
     let systemImage: String
-    var detail: String = "Ye screen UI phase me banegi."
+    var detail: String = "Coming soon."
 
     @EnvironmentObject private var repository: StoreRepository
 
@@ -30,7 +30,7 @@ struct PlaceholderView: View {
                         .padding(.horizontal, 32)
 
                     if repository.isRefreshing {
-                        ProgressView("Data load ho raha hai…")
+                        ProgressView("Loading…")
                             .padding(.top, 8)
                     } else if let error = repository.lastError {
                         Text(error)
@@ -40,7 +40,7 @@ struct PlaceholderView: View {
                             .padding(.horizontal, 32)
                     }
 
-                    Text("Neeche kheench kar refresh karo (pull to refresh)")
+                    Text("Pull to refresh")
                         .font(.footnote)
                         .foregroundStyle(AppTheme.textMuted)
                         .padding(.top, 24)

@@ -1,9 +1,11 @@
 import SwiftUI
+import PhotosUI
 
-// Me tab (Android Profile): guest ho to AuthScreen tab ke andar,
-// login ho to profile header, stats, quiz points, watch history,
-// My Courses, My Apps, payments history, support chat, settings
-// (theme, support links, privacy, check for update), logout.
+// Me tab (Android StudentProfileTab order): Profile header row -> header
+// card -> stats card -> quiz points card -> Watch History -> My Courses
+// -> My Apps -> Downloads card -> Account & Settings (alag-alag cards)
+// -> "Create by MD Aarif". Payments History profile par nahi hai (§8.10).
+// Guest = Auth screen, koi header nahi.
 
 struct ProfileView: View {
     /// Home avatar se push hone par true (nested NavigationStack avoid).
@@ -12,15 +14,21 @@ struct ProfileView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("student_theme_mode") private var themeMode = "auto"
-    @State private var showLogoutConfirm = false
     @State private var showEditName = false
     @State private var editNameInput = ""
     @State private var showPrivacy = false
-    @State private var updateMessage: String?
+    @State private var showSupportChannels = false
+    @State private var showDownloads = false
+    @State private var showUpdateDialog = false
+    @State private var supportToast = false
     @State private var watchHistory: [WatchHistoryItem] = []
     @State private var playingHistoryItem: WatchHistoryItem?
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var avatarData: Data? = UserDefaults.standard
+        .data(forKey: "student_avatar_data")
 
     var body: some View {
         if pushMode {
@@ -39,7 +47,6 @@ struct ProfileView: View {
                 profileContent(user: user)
             } else {
                 AuthView(embedded: true)
-                    .navigationTitle("Me")
             }
         }
     }
@@ -48,42 +55,28 @@ struct ProfileView: View {
 
     private func profileContent(user: AppUser) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
+                profileHeaderRow
                 headerSection(user: user)
                 statsSection(user: user)
                 quizSection
                 watchHistorySection
                 myCoursesSection(user: user)
                 myAppsSection(user: user)
-                paymentsSection(user: user)
-                settingsSection(user: user)
+                downloadsCard
+                settingsSection
                 Text("Create by MD Aarif")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(AppTheme.textMuted)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 4)
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 28)
+            .padding(.top, 16)
+            .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        .navigationTitle("Profile")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Logout") {
-                    showLogoutConfirm = true
-                }
-                .foregroundStyle(AppTheme.accentCoral)
-            }
-        }
-        .confirmationDialog("Logout karna hai?",
-                            isPresented: $showLogoutConfirm,
-                            titleVisibility: .visible) {
-            Button("Logout", role: .destructive) {
-                auth.logout()
-            }
-            Button("Cancel", role: .cancel) {}
-        }
+        .navigationBarHidden(true)
         .alert("Edit Name", isPresented: $showEditName) {
             TextField("Your name", text: $editNameInput)
             Button("Save") {
@@ -91,25 +84,35 @@ struct ProfileView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .alert("Support links not configured by admin yet",
+               isPresented: $supportToast) {
+            Button("OK", role: .cancel) {}
+        }
         .sheet(isPresented: $showPrivacy) {
             StudentPrivacyView()
+        }
+        .sheet(isPresented: $showSupportChannels) {
+            StudentSupportChannelsView()
+        }
+        .sheet(isPresented: $showDownloads) {
+            StudentDownloadsView()
+        }
+        .sheet(isPresented: $showUpdateDialog) {
+            StudentUpdateDialogView()
         }
         .sheet(item: $playingHistoryItem) { item in
             StudentVideoPlayerView(title: item.episodeTitle,
                                    videoUrl: item.videoUrl)
         }
-        .alert("Check for Update", isPresented: Binding(
-            get: { updateMessage != nil },
-            set: { if !$0 { updateMessage = nil } }
-        )) {
-            if let url = StudentFormat.url(repository.appSettings.updateDownloadUrl) {
-                Button("Update Download karo") {
-                    openURL(url)
+        .onChange(of: avatarItem) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    avatarData = data
+                    UserDefaults.standard.set(data,
+                                              forKey: "student_avatar_data")
                 }
             }
-            Button("Later", role: .cancel) {}
-        } message: {
-            Text(updateMessage ?? "")
         }
         .task {
             watchHistory = StudentLocalStore.watchHistory()
@@ -124,450 +127,795 @@ struct ProfileView: View {
         }
     }
 
+    // Audit §8.1: in-content header + red logout pill, confirm nahi.
+    private var profileHeaderRow: some View {
+        HStack {
+            Text("Profile")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+            Spacer()
+            Button {
+                auth.logout()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 16, weight: .bold))
+                    Text("Logout")
+                        .font(.system(size: 13, weight: .bold))
+                }
+                .foregroundStyle(Color(hex: 0xDC2626))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Color(hex: 0xFEE2E2))
+                .clipShape(RoundedRectangle(cornerRadius: 20,
+                                            style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // Audit §8.2.
     private func headerSection(user: AppUser) -> some View {
         let isPremium = repository.courses.contains {
             repository.studentOwnsCourse($0, user: user) && !$0.isFree
         }
-        return VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(AppTheme.brandGradient)
-                    .frame(width: 84, height: 84)
-                Text(String(user.name.prefix(1)).uppercased())
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
+        let displayName = user.name.trimmingCharacters(in: .whitespaces).isEmpty
+            ? "Student" : user.name
+        return VStack(spacing: 0) {
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    Circle()
+                        .fill(AppTheme.brandGradient)
+                        .frame(width: 92, height: 92)
+                    if let avatarData, let uiImage = UIImage(data: avatarData) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 92, height: 92)
+                            .clipShape(Circle())
+                    } else if displayName == "Student" {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 46))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text(String(displayName.prefix(1)).uppercased())
+                            .font(.system(size: 38, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                PhotosPicker(selection: $avatarItem, matching: .images) {
+                    ZStack {
+                        Circle()
+                            .fill(AppTheme.brandPrimary)
+                            .frame(width: 30, height: 30)
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white)
+                    }
+                }
             }
-            HStack(spacing: 8) {
-                Text(user.name)
-                    .font(.title3.bold())
+            .padding(.bottom, 14)
+
+            HStack(spacing: 6) {
+                Text(displayName)
+                    .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(AppTheme.textPrimary)
                 Button {
                     editNameInput = user.name
                     showEditName = true
                 } label: {
-                    Image(systemName: "pencil.circle.fill")
+                    Image(systemName: "pencil")
+                        .font(.system(size: 18))
                         .foregroundStyle(AppTheme.brandPrimary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            }
+            Text(user.email.isEmpty ? "student@example.com" : user.email)
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.textSecondary)
+                .padding(.top, 2)
+            Text(isPremium ? "⭐ PREMIUM STUDENT" : "📚 ACTIVE LEARNER")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(AppTheme.brandPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(StudentAndroidUI.lavenderBg)
+                .clipShape(RoundedRectangle(cornerRadius: 20,
+                                            style: .continuous))
+                .padding(.top, 8)
+
+            HStack(spacing: 10) {
+                Button {
+                    editNameInput = user.name
+                    showEditName = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 15, weight: .bold))
+                        Text("Edit Name")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                PhotosPicker(selection: $avatarItem, matching: .images) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 15, weight: .bold))
+                        Text("Set Avatar")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(AppTheme.brandGradient)
+                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                style: .continuous))
                 }
             }
-            Text(user.email)
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.textSecondary)
-            StudentBadge(
-                text: isPremium ? "⭐ PREMIUM STUDENT" : "📚 ACTIVE LEARNER",
-                color: isPremium ? AppTheme.accentGold : AppTheme.brandPrimary
-            )
+            .padding(.top, 16)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .studentCard()
+        .padding(24)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
+    // Audit §8.3: 2 column, pehla label "Watch Now".
     private func statsSection(user: AppUser) -> some View {
-        let myCourses = repository.courses.filter {
+        let ownedCourses = repository.courses.filter {
             repository.studentOwnsCourse($0, user: user)
         }
         let lessonsDone = StudentLocalStore.totalWatchedCount(
             courseIds: repository.courses.map(\.id)
         )
-        let myApps = repository.storeApps.filter {
-            repository.studentOwnsApp($0, user: user)
-        }
         return HStack(spacing: 0) {
-            statItem(value: "\(myCourses.count)", label: "My Courses")
+            statItem(value: "\(ownedCourses.count)", label: "Watch Now")
+            Rectangle()
+                .fill(Color(light: 0xEFF0F6, dark: 0x2D2D44))
+                .frame(width: 1, height: 30)
             statItem(value: "\(lessonsDone)", label: "Lessons Done")
-            statItem(value: "\(myApps.count)", label: "Downloads")
         }
         .padding(.vertical, 16)
-        .studentCard()
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
     private func statItem(value: String, label: String) -> some View {
         VStack(spacing: 3) {
             Text(value)
-                .font(.title3.bold())
-                .foregroundStyle(AppTheme.brandPrimary)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
             Text(label)
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(AppTheme.textSecondary)
         }
         .frame(maxWidth: .infinity)
     }
 
+    // Audit §8.4: amber quiz points card.
     private var quizSection: some View {
         NavigationLink {
             CreatorQuizView()
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "trophy.fill")
-                    .font(.title2)
-                    .foregroundStyle(AppTheme.accentGold)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: 0xFEF3C7))
+                        .frame(width: 48, height: 48)
+                    Text("⭐")
+                        .font(.system(size: 22))
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Creator Quiz Points")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Text("\(StudentLocalStore.quizPoints) pts")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x92400E))
+                    Text("\(StudentLocalStore.quizPoints) Points")
+                        .font(.system(size: 18, weight: .black))
+                        .foregroundStyle(StudentAndroidUI.amberDark)
                 }
                 Spacer()
                 Text("Play Quiz")
-                    .font(.subheadline.bold())
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(AppTheme.brandGradient)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(StudentAndroidUI.amberDark)
                     .clipShape(Capsule())
             }
             .padding(16)
-            .studentCard()
+            .background(Color(hex: 0xFFFBEB))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color(hex: 0xFDE68A), lineWidth: 1.2)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
+    // Audit §8.5 section header.
+    private func sectionHeader(icon: String, title: String, count: Int,
+                               destination: AnyView?) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 20))
+                .foregroundStyle(AppTheme.brandPrimary)
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+            Text("(\(count))")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+            Spacer()
+            if let destination {
+                NavigationLink {
+                    destination
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("View All")
+                            .font(.system(size: 13, weight: .bold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .foregroundStyle(AppTheme.brandPrimary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func emptyCard(icon: String, text: String) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color(hex: 0xF1F5F9))
+                    .frame(width: 44, height: 44)
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .foregroundStyle(AppTheme.brandPrimary)
+            }
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(AppTheme.textSecondary)
+                .multilineTextAlignment(.leading)
+            Spacer()
+        }
+        .padding(14)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+    }
+
+    // Audit §8.6: horizontal watch history cards, latest 10.
     @ViewBuilder
     private var watchHistorySection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Watch History")
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                if !watchHistory.isEmpty {
-                    NavigationLink {
-                        StudentWatchHistoryView()
-                    } label: {
-                        Text("View All")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(AppTheme.brandPrimary)
+            sectionHeader(icon: "clock.arrow.circlepath",
+                          title: "Watch History",
+                          count: watchHistory.count,
+                          destination: AnyView(StudentWatchHistoryView()))
+            if watchHistory.isEmpty {
+                emptyCard(
+                    icon: "play.fill",
+                    text: "No watched videos yet. Start learning to see history here."
+                )
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(watchHistory.prefix(10))) { item in
+                            Button {
+                                playingHistoryItem = item
+                            } label: {
+                                historyCard(item)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
-            if watchHistory.isEmpty {
-                Text("No watched videos yet. Start learning to see history here.")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .studentCard()
-            } else {
-                ForEach(Array(watchHistory.prefix(3))) { item in
-                    historyRow(item)
-                }
-            }
         }
     }
 
-    private func historyRow(_ item: WatchHistoryItem) -> some View {
-        Button {
-            playingHistoryItem = item
-        } label: {
-            HStack(spacing: 12) {
+    private func historyCard(_ item: WatchHistoryItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Color(hex: 0x0F172A)
                 StudentRemoteImage(urlString: item.thumbnailUrl,
                                    systemFallback: "play.rectangle.fill")
-                    .frame(width: 72, height: 48)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.episodeTitle)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .lineLimit(1)
-                        .multilineTextAlignment(.leading)
-                    Text(item.courseTitle)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .lineLimit(1)
-                    Text("Watched \(StudentFormat.timeAgo(millis: item.watchedTimestamp))")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textMuted)
+                ZStack {
+                    Circle()
+                        .fill(Color.black.opacity(0.6))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.white)
                 }
-                Spacer()
-                Image(systemName: "play.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(AppTheme.brandPrimary)
+                if !item.durationText.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Text(item.durationText)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.8))
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: 4, style: .continuous))
+                        }
+                    }
+                    .padding(6)
+                }
             }
-            .padding(12)
-            .studentCard(cornerRadius: 16)
+            .frame(height: 84)
+            .clipped()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.episodeTitle)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(item.courseTitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(8)
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
+        .frame(width: 150, height: 150)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
     }
 
+    // Audit §8.7.
     private func myCoursesSection(user: AppUser) -> some View {
         let myCourses = repository.courses.filter {
             repository.studentOwnsCourse($0, user: user)
         }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("My Courses")
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
+            sectionHeader(icon: "graduationcap.fill", title: "My Courses",
+                          count: myCourses.count,
+                          destination: AnyView(StudentCoursesListView()))
             if myCourses.isEmpty {
-                Text("You haven't unlocked any courses yet. Browse catalog to start watching!")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .studentCard()
+                emptyCard(
+                    icon: "graduationcap.fill",
+                    text: "You haven't unlocked any courses yet. Browse catalog to start watching!"
+                )
             } else {
-                ForEach(myCourses) { course in
-                    NavigationLink {
-                        StudentCourseDetailView(course: course)
-                    } label: {
-                        HStack(spacing: 12) {
-                            StudentRemoteImage(urlString: course.bannerUrl,
-                                               systemFallback: "play.rectangle.fill")
-                                .frame(width: 84, height: 56)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                            style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(course.title)
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Text("\(course.totalEpisodes) episodes")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(myCourses) { course in
+                            NavigationLink {
+                                StudentCourseDetailView(course: course)
+                            } label: {
+                                myCourseCard(course)
                             }
-                            Spacer()
-                            Text("Watch Now")
-                                .font(.caption.bold())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(AppTheme.brandGradient)
-                                .clipShape(Capsule())
+                            .buttonStyle(.plain)
                         }
-                        .padding(12)
-                        .studentCard(cornerRadius: 16)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
+    private func myCourseCard(_ course: Course) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Color(hex: 0x0F172A)
+                StudentRemoteImage(urlString: course.bannerUrl,
+                                   systemFallback: "play.rectangle.fill")
+                ZStack {
+                    Circle()
+                        .fill(Color.black.opacity(0.6))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.white)
+                }
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Text("\(course.totalEpisodes) eps")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.8))
+                            .clipShape(RoundedRectangle(cornerRadius: 4,
+                                                        style: .continuous))
+                    }
+                }
+                .padding(6)
+            }
+            .frame(height: 84)
+            .clipped()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(course.title)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(course.categoryName.isEmpty
+                     ? "Master Course" : course.categoryName)
+                    .font(.system(size: 10))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(8)
+            Spacer(minLength: 0)
+        }
+        .frame(width: 150, height: 150)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
+
+    // Audit §8.8.
     private func myAppsSection(user: AppUser) -> some View {
         let myApps = repository.storeApps.filter {
             repository.studentOwnsApp($0, user: user)
         }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("My Apps")
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
+            sectionHeader(icon: "square.grid.2x2.fill", title: "My Apps",
+                          count: myApps.count,
+                          destination: AnyView(StudentAppsListView(isSoftware: false)))
             if myApps.isEmpty {
-                Text("You haven't unlocked any apps yet. Browse catalog to start exploring!")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .studentCard()
+                emptyCard(
+                    icon: "square.grid.2x2.fill",
+                    text: "You haven't unlocked any apps yet. Browse catalog to start exploring!"
+                )
             } else {
-                ForEach(myApps) { app in
-                    NavigationLink {
-                        StudentAppDetailView(app: app)
-                    } label: {
-                        HStack(spacing: 12) {
-                            StudentRemoteImage(
-                                urlString: app.logo,
-                                systemFallback: app.isSoftware
-                                    ? "laptopcomputer" : "square.grid.2x2.fill"
-                            )
-                            .frame(width: 52, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                        style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(app.title)
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .lineLimit(1)
-                                    .multilineTextAlignment(.leading)
-                                Text(app.category)
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(myApps) { app in
+                            NavigationLink {
+                                StudentAppDetailView(app: app)
+                            } label: {
+                                myAppCard(app)
                             }
-                            Spacer()
-                            StudentBadge(text: app.isFree || app.price <= 0
-                                         ? "FREE" : "Purchased ✓")
+                            .buttonStyle(.plain)
                         }
-                        .padding(12)
-                        .studentCard(cornerRadius: 16)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
-    private func paymentsSection(user: AppUser) -> some View {
-        let payments = repository.studentMyPayments(user: user)
-            .sorted { $0.timestamp > $1.timestamp }
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Payments History")
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-            if payments.isEmpty {
-                Text("Abhi koi payment nahi hai.")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .studentCard()
-            } else {
-                ForEach(payments) { payment in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(payment.courseTitle)
-                                .font(.subheadline.bold())
-                                .foregroundStyle(AppTheme.textPrimary)
-                                .lineLimit(1)
-                            Text("UTR: \(payment.utrNumber) • \(StudentFormat.dateText(millis: payment.timestamp))")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 4) {
-                            Text(StudentFormat.price(payment.amount))
-                                .font(.subheadline.bold())
-                                .foregroundStyle(AppTheme.textPrimary)
-                            StudentBadge(
-                                text: payment.status.uppercased(),
-                                color: statusColor(payment.status)
-                            )
-                        }
-                    }
-                    .padding(14)
-                    .studentCard(cornerRadius: 16)
+    private func myAppCard(_ app: StoreApp) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Color(hex: 0xF3F4F6)
+                if app.logo.isEmpty {
+                    Text(String(app.title.prefix(1)).uppercased())
+                        .font(.system(size: 24, weight: .black))
+                        .foregroundStyle(StudentAndroidUI.greenDownload)
+                } else {
+                    StudentRemoteImage(urlString: app.logo,
+                                       systemFallback: "square.grid.2x2.fill")
                 }
             }
-        }
-    }
-
-    private func statusColor(_ status: String) -> Color {
-        switch status.uppercased() {
-        case "APPROVED": return AppTheme.accentSuccess
-        case "REJECTED": return AppTheme.accentCoral
-        default: return AppTheme.accentGold
-        }
-    }
-
-    private func settingsSection(user: AppUser) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Account & Settings")
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-
-            VStack(spacing: 0) {
-                NavigationLink {
-                    SupportChatView()
-                } label: {
-                    settingsRow(icon: "bubble.left.and.bubble.right.fill",
-                                title: "Support Chat",
-                                subtitle: "Chat live with admin • Instant assistance")
-                }
-                .buttonStyle(.plain)
-
-                settingsDivider
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Theme & Appearance", systemImage: "paintbrush.fill")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Picker("Theme", selection: $themeMode) {
-                        Text("☀️ Light").tag("light")
-                        Text("🌙 Dark").tag("dark")
-                        Text("⚙️ Auto").tag("auto")
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(16)
-
-                settingsDivider
-
-                Button {
-                    showPrivacy = true
-                } label: {
-                    settingsRow(icon: "hand.raised.fill",
-                                title: "Privacy Policy",
-                                subtitle: "Aapka data kaise handle hota hai")
-                }
-                .buttonStyle(.plain)
-
-                settingsDivider
-
-                Button {
-                    checkForUpdate()
-                } label: {
-                    settingsRow(icon: "arrow.down.circle.fill",
-                                title: "Check for Update",
-                                subtitle: "Latest version: v\(repository.appSettings.latestVersionName)")
-                }
-                .buttonStyle(.plain)
-            }
-            .studentCard()
-
-            if !repository.appSettings.supportLinks.isEmpty
-                || !repository.appSettings.supportLink.isEmpty {
-                Text("Support & Help")
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .padding(.top, 6)
-                VStack(spacing: 0) {
-                    ForEach(repository.appSettings.supportLinks) { link in
-                        if let url = StudentFormat.url(link.url) {
-                            Link(destination: url) {
-                                settingsRow(icon: "link.circle.fill",
-                                            title: link.title.isEmpty
-                                                ? "Official Support" : link.title,
-                                            subtitle: link.url)
-                            }
-                            settingsDivider
-                        }
-                    }
-                    if !repository.appSettings.supportLink.isEmpty,
-                       let url = StudentFormat.url(repository.appSettings.supportLink) {
-                        Link(destination: url) {
-                            settingsRow(icon: "lifepreserver.fill",
-                                        title: "Official Support",
-                                        subtitle: repository.appSettings.supportLink)
-                        }
-                    }
-                }
-                .studentCard()
-            }
-        }
-    }
-
-    private var settingsDivider: some View {
-        Rectangle()
-            .fill(AppTheme.border)
-            .frame(height: 1)
-            .padding(.horizontal, 16)
-    }
-
-    private func settingsRow(icon: String, title: String, subtitle: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(AppTheme.brandPrimary)
-                .frame(width: 32)
+            .frame(height: 84)
+            .clipped()
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.bold())
+                Text(app.title)
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(AppTheme.textPrimary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
                     .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+                Text(app.isFree || app.price <= 0
+                     ? "Free App" : "Purchased ✓")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(StudentAndroidUI.green16)
+            }
+            .padding(8)
+            Spacer(minLength: 0)
+        }
+        .frame(width: 120, height: 140)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
+
+    // Audit §8.9 Downloads card.
+    private var downloadsCard: some View {
+        Button {
+            showDownloads = true
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: 0xE0F2E9))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color(hex: 0x0A8F3D))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Downloads")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("0")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x0A8F3D))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: 0xDCFCE7))
+                            .clipShape(RoundedRectangle(cornerRadius: 6,
+                                                        style: .continuous))
+                    }
+                    Text("Saved in-app downloads")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppTheme.textMuted)
+            }
+            .padding(16)
+            .background(AppTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(StudentAndroidUI.slateBorder, lineWidth: 1.2)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Account & Settings (audit §8.11-§8.14, alag-alag cards)
+
+    private var settingsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Account & Settings")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+
+            themeCard
+
+            NavigationLink {
+                SupportChatView()
+            } label: {
+                settingsCard(
+                    icon: "envelope.fill",
+                    iconBg: Color(hex: 0xEEF2FF),
+                    iconColor: AppTheme.brandPrimary,
+                    title: "Support Chat",
+                    badge: ("Direct Admin", Color(hex: 0xDCFCE7),
+                            StudentAndroidUI.green16),
+                    subtitle: "Chat live with admin • Instant assistance",
+                    borderColor: Color(hex: 0xE0E7FF)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if repository.appSettings.supportLinks.isEmpty
+                    && repository.appSettings.supportLink.isEmpty {
+                    supportToast = true
+                } else {
+                    showSupportChannels = true
+                }
+            } label: {
+                settingsCard(
+                    icon: "headphones",
+                    iconBg: StudentAndroidUI.lavenderBg,
+                    iconColor: AppTheme.brandPrimary,
+                    title: "Support & Help",
+                    badge: nil,
+                    subtitle: supportSubtitle,
+                    borderColor: AppTheme.border
+                )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showPrivacy = true
+            } label: {
+                settingsCard(
+                    icon: "shield.fill",
+                    iconBg: StudentAndroidUI.lavenderBg,
+                    iconColor: AppTheme.brandPrimary,
+                    title: "Privacy Policy",
+                    badge: nil,
+                    subtitle: nil,
+                    borderColor: AppTheme.border
+                )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showUpdateDialog = true
+            } label: {
+                settingsCard(
+                    icon: "arrow.down.circle.fill",
+                    iconBg: StudentAndroidUI.lavenderBg,
+                    iconColor: AppTheme.brandPrimary,
+                    title: "Check for Update",
+                    badge: ("v\(repository.appSettings.latestVersionName)",
+                            Color(hex: 0xDCFCE7), StudentAndroidUI.green16),
+                    subtitle: "Current: v\(currentVersion) • Latest: v\(repository.appSettings.latestVersionName)",
+                    borderColor: StudentAndroidUI.slateBorder
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"]
+            as? String ?? "1.0"
+    }
+
+    private var supportSubtitle: String {
+        let count = repository.appSettings.supportLinks.count
+            + (repository.appSettings.supportLink.isEmpty ? 0 : 1)
+        if count > 1 { return "\(count) Support Channels Configured" }
+        if count == 1 { return "1 Support Channel Available" }
+        return "Contact Admin Support"
+    }
+
+    private func settingsCard(
+        icon: String, iconBg: Color, iconColor: Color, title: String,
+        badge: (String, Color, Color)?, subtitle: String?,
+        borderColor: Color
+    ) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(iconBg)
+                    .frame(width: 40, height: 40)
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .foregroundStyle(iconColor)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    if let badge {
+                        Text(badge.0)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(badge.2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(badge.1)
+                            .clipShape(RoundedRectangle(cornerRadius: 6,
+                                                        style: .continuous))
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             Image(systemName: "chevron.right")
-                .font(.caption.bold())
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(AppTheme.textMuted)
         }
         .padding(16)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(borderColor, lineWidth: 1)
+        )
         .contentShape(Rectangle())
+    }
+
+    // Audit §8.12.
+    private var themeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(colorScheme == .dark
+                              ? Color(hex: 0x312E81)
+                              : Color(hex: 0xFEF3C7))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: colorScheme == .dark
+                          ? "moon.fill" : "sun.max.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(colorScheme == .dark
+                                         ? Color(hex: 0xA5B4FC)
+                                         : StudentAndroidUI.amberDark)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Theme & Appearance")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text(themeSubtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                themeChip("☀️ Light", value: "light")
+                themeChip("🌙 Dark", value: "dark")
+                themeChip("⚙️ Auto", value: "auto")
+            }
+        }
+        .padding(16)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+    }
+
+    private var themeSubtitle: String {
+        switch themeMode {
+        case "dark": return "Dark Mode Active 🌙"
+        case "light": return "Light Mode Active ☀️"
+        default: return "System Default ⚙️"
+        }
+    }
+
+    private func themeChip(_ title: String, value: String) -> some View {
+        let isSelected = themeMode == value
+        return Button {
+            themeMode = value
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(isSelected ? .white : AppTheme.textPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(isSelected
+                            ? StudentAndroidUI.violet
+                            : AppTheme.chipBackground)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().stroke(AppTheme.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Actions
@@ -580,94 +928,430 @@ struct ProfileView: View {
             await repository.studentUpdateUserName(user: user, newName: newName)
         }
     }
+}
 
-    private func checkForUpdate() {
-        let settings = repository.appSettings
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
-            as? String ?? "1.0"
-        if settings.latestVersionName.compare(currentVersion, options: .numeric)
-            == .orderedDescending {
-            var message = "Current: v\(currentVersion) • Latest: v\(settings.latestVersionName)"
-            if !settings.updateReleaseNotes.isEmpty {
-                message += "\n\nWhat's New in v\(settings.latestVersionName):\n\(settings.updateReleaseNotes)"
+// MARK: - My Downloads sheet (audit §8.15)
+
+struct StudentDownloadsView: View {
+    @EnvironmentObject private var repository: StoreRepository
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: 0xE0F2E9))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color(hex: 0x0A8F3D))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("My Downloads")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("0")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(AppTheme.brandPrimary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(StudentAndroidUI.lavenderBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 6,
+                                                        style: .continuous))
+                    }
+                    Text("Saved in device Downloads folder")
+                        .font(.system(size: 11))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
             }
-            if settings.updateDownloadUrl.isEmpty {
-                message += "\n\nUpdate link abhi available nahi hai."
+
+            HStack(spacing: 10) {
+                Button {
+                    if let url = URL(string: "shareddocuments://") {
+                        openURL(url)
+                    }
+                } label: {
+                    Text("📁 Open Device Files")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12,
+                                             style: .continuous)
+                                .stroke(AppTheme.border, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                Button {
+                    let link = repository.appSettings.supportLink.isEmpty
+                        ? repository.appSettings.updateDownloadUrl
+                        : repository.appSettings.supportLink
+                    if let url = StudentFormat.url(link) {
+                        openURL(url)
+                    }
+                } label: {
+                    Text("Web Downloader ↗")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color(hex: 0x0A8F3D))
+                        .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                    style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
-            updateMessage = message
-        } else {
-            updateMessage = "You have the latest version installed (v\(currentVersion))."
+
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(StudentAndroidUI.lavenderBg)
+                        .frame(width: 72, height: 72)
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 36))
+                        .foregroundStyle(AppTheme.brandPrimary)
+                }
+                Text("Koi download nahi hua abhi")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text("Apps section me free ya purchased apps download karne par wo yaha add honge aur directly device me save honge.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+
+            Spacer()
         }
+        .padding(20)
+        .background(AppTheme.background)
+        .presentationDetents([.large])
     }
 }
 
-// MARK: - Watch history full list
+// MARK: - Support & Help channels dialog (audit §8.13)
+
+struct StudentSupportChannelsView: View {
+    @EnvironmentObject private var repository: StoreRepository
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    private var channels: [SupportLink] {
+        var links = repository.appSettings.supportLinks
+        if !repository.appSettings.supportLink.isEmpty {
+            links.append(SupportLink(id: "official", title: "",
+                                     url: repository.appSettings.supportLink))
+        }
+        return links
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "headphones")
+                    .font(.system(size: 20))
+                    .foregroundStyle(AppTheme.brandPrimary)
+                Text("Support & Help Channels")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+            }
+            Text("Select an official channel to contact admin support:")
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.textSecondary)
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(channels) { link in
+                        Button {
+                            if let url = StudentFormat.url(link.url) {
+                                openURL(url)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: channelIcon(link))
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(channelColor(link))
+                                    .frame(width: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(link.title.isEmpty
+                                         ? "Support Channel" : link.title)
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Text(link.url)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(AppTheme.brandPrimary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                            .padding(14)
+                            .background(Color(hex: 0xF8FAFC))
+                            .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                        style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12,
+                                                 style: .continuous)
+                                    .stroke(StudentAndroidUI.slateBorder,
+                                            lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Button("Close") { dismiss() }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AppTheme.brandPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+        }
+        .padding(20)
+        .background(AppTheme.background)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func channelKey(_ link: SupportLink) -> String {
+        (link.title + " " + link.url).lowercased()
+    }
+
+    private func channelIcon(_ link: SupportLink) -> String {
+        let key = channelKey(link)
+        if key.contains("whatsapp") || key.contains("wa.me") {
+            return "message.fill"
+        }
+        if key.contains("telegram") || key.contains("t.me") {
+            return "paperplane.fill"
+        }
+        if key.contains("youtube") { return "play.rectangle.fill" }
+        if key.contains("instagram") { return "camera.fill" }
+        if key.contains("mail") || key.contains("@") { return "envelope.fill" }
+        return "link.circle.fill"
+    }
+
+    private func channelColor(_ link: SupportLink) -> Color {
+        let key = channelKey(link)
+        if key.contains("whatsapp") || key.contains("wa.me") {
+            return Color(hex: 0x25D366)
+        }
+        if key.contains("telegram") || key.contains("t.me") {
+            return Color(hex: 0x229ED9)
+        }
+        if key.contains("youtube") { return Color(hex: 0xEF4444) }
+        if key.contains("instagram") { return Color(hex: 0xE1306C) }
+        if key.contains("mail") || key.contains("@") {
+            return Color(hex: 0xF59E0B)
+        }
+        return AppTheme.brandPrimary
+    }
+}
+
+// MARK: - Update dialog (audit §8.16)
+
+struct StudentUpdateDialogView: View {
+    @EnvironmentObject private var repository: StoreRepository
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    private var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"]
+            as? String ?? "1.0"
+    }
+
+    private var latestVersion: String {
+        repository.appSettings.latestVersionName
+    }
+
+    private var updateAvailable: Bool {
+        latestVersion.compare(currentVersion, options: .numeric)
+            == .orderedDescending
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(updateAvailable
+                          ? Color(hex: 0xDCFCE7)
+                          : StudentAndroidUI.lavenderBg)
+                    .frame(width: 64, height: 64)
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 32))
+                    .foregroundStyle(updateAvailable
+                                     ? StudentAndroidUI.green16
+                                     : AppTheme.brandPrimary)
+            }
+            Text(updateAvailable
+                 ? (repository.appSettings.isUpdateForce
+                    ? "Required App Update" : "App Update Available")
+                 : "App is Up to Date")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("Current: v\(currentVersion) • Latest: v\(latestVersion)")
+                .font(.system(size: 11))
+                .foregroundStyle(AppTheme.textSecondary)
+
+            if updateAvailable {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("What's New in v\(latestVersion):")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text(repository.appSettings.updateReleaseNotes.isEmpty
+                         ? "Bug fixes, direct fast APK download, and updated creator courses."
+                         : repository.appSettings.updateReleaseNotes)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(AppTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+            } else {
+                VStack(spacing: 6) {
+                    Text("You have the latest version installed (v\(currentVersion)).")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text("Enjoy learning! Any upcoming creator tools and courses will appear automatically.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(14)
+                .background(Color(hex: 0xF0FDF4))
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+            }
+
+            if let url = StudentFormat.url(
+                repository.appSettings.updateDownloadUrl) {
+                Button {
+                    openURL(url)
+                } label: {
+                    Text(updateAvailable
+                         ? "Download & Install Update"
+                         : "Installed (Tap to Reinstall)")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(StudentAndroidUI.green16)
+                        .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                    style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            Button(updateAvailable ? "Later" : "Got It") { dismiss() }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(AppTheme.background)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Full Watch History (audit §8.16)
 
 struct StudentWatchHistoryView: View {
+    @Environment(\.dismiss) private var dismiss
     @State private var items: [WatchHistoryItem] = []
     @State private var playingItem: WatchHistoryItem?
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Full Watch History")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("\(items.count) videos recorded")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    Spacer()
+                    if !items.isEmpty {
+                        Button {
+                            StudentLocalStore.clearWatchHistory()
+                            items = []
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "trash.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("Clear All")
+                                    .font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundStyle(Color(hex: 0xDC2626))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10,
+                                                 style: .continuous)
+                                    .stroke(Color(hex: 0xDC2626), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 if items.isEmpty {
-                    StudentEmptyState(
-                        systemImage: "clock.arrow.circlepath",
-                        title: "Your Watch History is Empty",
-                        detail: "Videos and course episodes you play will appear here."
-                    )
-                    .padding(.top, 40)
+                    VStack(spacing: 10) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 64))
+                            .foregroundStyle(Color(hex: 0xCBD5E1))
+                        Text("Your Watch History is Empty")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("Videos and course episodes you play will appear here.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
                 } else {
                     ForEach(items) { item in
                         Button {
                             playingItem = item
                         } label: {
-                            HStack(spacing: 12) {
-                                StudentRemoteImage(urlString: item.thumbnailUrl,
-                                                   systemFallback: "play.rectangle.fill")
-                                    .frame(width: 84, height: 56)
-                                    .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                                style: .continuous))
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.episodeTitle)
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(AppTheme.textPrimary)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    Text(item.courseTitle)
-                                        .font(.caption)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                    Text("Watched \(StudentFormat.timeAgo(millis: item.watchedTimestamp))")
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.textMuted)
-                                }
-                                Spacer()
-                                Image(systemName: "play.circle.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(AppTheme.brandPrimary)
-                            }
-                            .padding(12)
-                            .studentCard(cornerRadius: 16)
+                            historyRow(item)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
             .padding(16)
+            .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        .navigationTitle("Full Watch History")
-        .toolbar {
-            if !items.isEmpty {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Clear", role: .destructive) {
-                        StudentLocalStore.clearWatchHistory()
-                        items = []
-                    }
-                }
-            }
-        }
+        .navigationBarHidden(true)
         .sheet(item: $playingItem) { item in
             StudentVideoPlayerView(title: item.episodeTitle,
                                    videoUrl: item.videoUrl)
@@ -676,33 +1360,99 @@ struct StudentWatchHistoryView: View {
             items = StudentLocalStore.watchHistory()
         }
     }
+
+    private func historyRow(_ item: WatchHistoryItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Color(hex: 0x0F172A)
+                StudentRemoteImage(urlString: item.thumbnailUrl,
+                                   systemFallback: "play.rectangle.fill")
+                ZStack {
+                    Circle()
+                        .fill(Color.black.opacity(0.6))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                }
+                if !item.durationText.isEmpty {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Text(item.durationText)
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.black.opacity(0.8))
+                                .clipShape(RoundedRectangle(cornerRadius: 4,
+                                                            style: .continuous))
+                        }
+                    }
+                    .padding(4)
+                }
+            }
+            .frame(width: 84, height: 56)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.episodeTitle)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(item.courseTitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+                Text("Watched \(StudentFormat.timeAgo(millis: item.watchedTimestamp))")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(AppTheme.textMuted)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(AppTheme.textMuted)
+        }
+        .padding(12)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
 }
 
-// MARK: - Privacy policy
+// MARK: - Privacy policy dialog (audit §8.14)
 
 struct StudentPrivacyView: View {
     @EnvironmentObject private var repository: StoreRepository
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Privacy Policy")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
             ScrollView {
                 Text(repository.appSettings.policyText.isEmpty
-                     ? "Welcome to our learning platform. We protect your privacy and ensure your personal data is handled securely."
+                     ? "Privacy policy details will be displayed here."
                      : repository.appSettings.policyText)
-                    .font(.body)
+                    .font(.system(size: 14))
                     .foregroundStyle(AppTheme.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
             }
-            .background(AppTheme.background)
-            .navigationTitle("Privacy Policy")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Band karo") { dismiss() }
-                }
-            }
+            Button("Close") { dismiss() }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AppTheme.brandPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
         }
+        .padding(20)
+        .background(AppTheme.background)
+        .presentationDetents([.medium, .large])
     }
 }

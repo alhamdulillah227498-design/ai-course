@@ -10,7 +10,7 @@ struct MrAarifStoreApp: App {
             ContentView()
                 .environmentObject(auth)
                 .environmentObject(repository)
-                .tint(AppTheme.brandPrimary)
+                .tint(AppTheme.selectedViolet)
         }
     }
 }

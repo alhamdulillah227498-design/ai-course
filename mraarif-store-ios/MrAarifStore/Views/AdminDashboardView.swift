@@ -1,8 +1,9 @@
 import SwiftUI
 
 // Android AdminDashboard ka SwiftUI version:
-// drawer ke 15 sections (wahi order, wahi naam) ek menu list me,
-// har section apni screen par. Payments par pending count badge.
+// ModalNavigationDrawer (300dp, #1A1A2E) overlay + custom top bar
+// (hamburger + logo + title + theme toggle + logout), 15 sections exact order.
+// Section switch = content replace (Android tab jaisa), stack nahi banta.
 
 enum AdminSection: String, CaseIterable, Hashable {
     case dashboard
@@ -17,7 +18,6 @@ enum AdminSection: String, CaseIterable, Hashable {
     case banners
     case live
     case payments
-    case users
     case pushNotify
     case adminRoles
     case paySettings
@@ -37,7 +37,6 @@ enum AdminSection: String, CaseIterable, Hashable {
         case .banners: return "Banners"
         case .live: return "Live Stream"
         case .payments: return "Payments"
-        case .users: return "Users"
         case .pushNotify: return "Push Notify"
         case .adminRoles: return "Admin Roles"
         case .paySettings: return "Pay Settings"
@@ -59,7 +58,6 @@ enum AdminSection: String, CaseIterable, Hashable {
         case .banners: return "Promotional Banners"
         case .live: return "Live Session Control"
         case .payments: return "Payment Verifications"
-        case .users: return "Users"
         case .pushNotify: return "Broadcast Alerts"
         case .adminRoles: return "Manage Administrators"
         case .paySettings: return "Payment Settings"
@@ -69,7 +67,7 @@ enum AdminSection: String, CaseIterable, Hashable {
     /// Android Material icon ka SF Symbol equivalent
     var systemImage: String {
         switch self {
-        case .dashboard: return "shield.lefthalf.filled"
+        case .dashboard: return "person.badge.shield.checkmark.fill"
         case .analytics: return "chart.line.uptrend.xyaxis"
         case .homepageCustomizer: return "rectangle.3.group.fill"
         case .messenger: return "envelope.fill"
@@ -81,9 +79,8 @@ enum AdminSection: String, CaseIterable, Hashable {
         case .banners: return "photo.fill"
         case .live: return "video.fill"
         case .payments: return "creditcard.fill"
-        case .users: return "person.2.fill"
         case .pushNotify: return "bell.fill"
-        case .adminRoles: return "person.badge.shield.checkmark.fill"
+        case .adminRoles: return "person.2.badge.gearshape.fill"
         case .paySettings: return "gearshape.fill"
         }
     }
@@ -92,126 +89,241 @@ enum AdminSection: String, CaseIterable, Hashable {
 struct AdminDashboardView: View {
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var repository: StoreRepository
+    @Environment(\.colorScheme) private var colorScheme
+    // Student side ke saath shared theme storage (Android app-wide theme jaisa).
+    @AppStorage("student_theme_mode") private var themeMode = "auto"
 
-    @State private var path: [AdminSection] = []
+    @State private var selectedSection: AdminSection = .dashboard
+    @State private var drawerOpen = false
 
     private var pendingPaymentsCount: Int {
         repository.payments.filter { $0.status.uppercased() == "PENDING" }.count
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    headerCard
-
-                    AdminCard(title: "Admin Menu") {
-                        ForEach(AdminSection.allCases, id: \.self) { section in
-                            NavigationLink(value: section) {
-                                HStack(spacing: 12) {
-                                    Image(systemName: section.systemImage)
-                                        .font(.body)
-                                        .foregroundColor(AppTheme.brandPrimary)
-                                        .frame(width: 28)
-                                    Text(menuLabel(section))
-                                        .font(.subheadline.bold())
-                                        .foregroundColor(AppTheme.textPrimary)
-                                    Spacer()
-                                    if section == .live && repository.liveSession.isLive {
-                                        AdminStatusChip(text: "LIVE NOW", color: AppTheme.accentCoral)
-                                    }
-                                    if section == .payments && pendingPaymentsCount > 0 {
-                                        Text("\(pendingPaymentsCount)")
-                                            .font(.caption2.bold())
-                                            .foregroundColor(.white)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(AppTheme.accentCoral)
-                                            .clipShape(Capsule())
-                                    }
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textMuted)
-                                }
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            if section != AdminSection.allCases.last {
-                                Divider()
-                            }
-                        }
+        NavigationStack {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    VStack(spacing: 0) {
+                        topBar
+                        destination(for: selectedSection)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
+                    .background(AppTheme.background)
 
-                    Button(role: .destructive) {
-                        auth.logout()
-                    } label: {
-                        Label("Logout", systemImage: "rectangle.portrait.and.arrow.right")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                    if drawerOpen {
+                        Color.black.opacity(0.45)
+                            .ignoresSafeArea()
+                            .onTapGesture { closeDrawer() }
+                            .transition(.opacity)
+
+                        drawer(width: min(300, geo.size.width * 0.85))
+                            .transition(.move(edge: .leading))
                     }
-                    .buttonStyle(.bordered)
                 }
-                .padding(16)
             }
-            .background(AppTheme.background)
-            .navigationTitle("Admin Master")
-            .navigationDestination(for: AdminSection.self) { section in
-                destination(for: section)
-                    .navigationTitle(section.screenTitle)
-                    .navigationBarTitleDisplayMode(.inline)
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .task {
                 await repository.refreshAdminData()
             }
-            .refreshable {
-                await repository.refreshAdminData()
+        }
+        .preferredColorScheme(
+            themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil)
+        )
+    }
+
+    // MARK: - Top bar (Android TopAppBar)
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.25)) { drawerOpen = true }
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(AppTheme.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+
+            if !repository.appSettings.appLogo.isEmpty {
+                AdminThumb(
+                    urlString: repository.appSettings.appLogo,
+                    width: 32,
+                    height: 32,
+                    systemImage: "app",
+                    cornerRadius: 8
+                )
+            }
+
+            Text(selectedSection.screenTitle)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(AppTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            Spacer()
+
+            if repository.isRefreshing {
+                ProgressView()
+            }
+
+            Button {
+                themeMode = colorScheme == .dark ? "light" : "dark"
+            } label: {
+                Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.fill")
+                    .font(.system(size: 18))
+                    .foregroundColor(
+                        colorScheme == .dark
+                            ? AppTheme.accentGold
+                            : Color(hex: 0xA5B4FC)
+                    )
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                auth.logout()
+            } label: {
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(AppTheme.accentCoral)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(AppTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(AppTheme.border)
+                .frame(height: 1)
         }
     }
 
+    // MARK: - Drawer (Android ModalNavigationDrawer)
+
+    private func drawer(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            // Gradient header, 170 height, content bottom-start
+            VStack(alignment: .leading, spacing: 6) {
+                Spacer()
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 36))
+                    .foregroundColor(.white)
+                Text(
+                    repository.appSettings.appName.isEmpty
+                        ? "Admin Master"
+                        : repository.appSettings.appName
+                )
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                Text("Control Center • Master Admin")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(hex: 0xE0E0FF))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 170)
+            .padding(16)
+            .background(
+                LinearGradient(
+                    colors: [AppTheme.brandPurple, AppTheme.brandPrimary],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(AdminSection.allCases, id: \.self) { section in
+                        drawerRow(section)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+            }
+
+            Rectangle()
+                .fill(Color(hex: 0x2A2A44))
+                .frame(height: 1)
+                .padding(.horizontal, 10)
+
+            Button {
+                closeDrawer()
+                auth.logout()
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 18))
+                        .foregroundColor(AppTheme.accentCoral)
+                        .frame(width: 24)
+                    Text("Logout")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(AppTheme.accentCoral)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
+        .background(Color(hex: 0x1A1A2E))
+        .ignoresSafeArea(edges: .vertical)
+        .shadow(color: Color.black.opacity(0.35), radius: 16, x: 4, y: 0)
+        .gesture(
+            DragGesture(minimumDistance: 40)
+                .onEnded { value in
+                    if value.translation.width < -50 {
+                        closeDrawer()
+                    }
+                }
+        )
+    }
+
+    private func drawerRow(_ section: AdminSection) -> some View {
+        let selected = section == selectedSection
+        return Button {
+            selectedSection = section
+            closeDrawer()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 18))
+                    .foregroundColor(selected ? .white : Color(hex: 0xCCCCCC))
+                    .frame(width: 24)
+                Text(menuLabel(section))
+                    .font(.system(size: 15, weight: selected ? .bold : .regular))
+                    .foregroundColor(selected ? .white : Color(hex: 0xCCCCCC))
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(selected ? AppTheme.brandPrimary : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func closeDrawer() {
+        withAnimation(.easeInOut(duration: 0.25)) { drawerOpen = false }
+    }
+
     private func menuLabel(_ section: AdminSection) -> String {
-        // Android drawer: "Payments (3)" pending count ke saath
+        // Android drawer: "Payments (3)" — 0 ho tab bhi count dikhta hai.
         if section == .payments {
             return "Payments (\(pendingPaymentsCount))"
         }
         return section.menuTitle
-    }
-
-    private var headerCard: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(AppTheme.brandGradient)
-                    .frame(width: 56, height: 56)
-                Image(systemName: "graduationcap.fill")
-                    .font(.title2)
-                    .foregroundColor(.white)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Admin Master")
-                    .font(.title3.bold())
-                    .foregroundColor(AppTheme.textPrimary)
-                Text("Control Center • Master Admin")
-                    .font(.caption)
-                    .foregroundColor(AppTheme.textSecondary)
-                Text(auth.currentUser?.email ?? "")
-                    .font(.caption2)
-                    .foregroundColor(AppTheme.textMuted)
-            }
-            Spacer()
-            if repository.isRefreshing {
-                ProgressView()
-            }
-        }
-        .padding(16)
-        .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(AppTheme.border, lineWidth: 1)
-        )
     }
 
     @ViewBuilder
@@ -219,10 +331,10 @@ struct AdminDashboardView: View {
         switch section {
         case .dashboard:
             AdminOverviewView { target in
-                path.append(target)
+                selectedSection = target
             }
         case .analytics:
-            AdminAnalyticsView()
+            AdminAnalyticsView { selectedSection = .dashboard }
         case .homepageCustomizer:
             AdminHomepageCustomizerView()
         case .messenger:
@@ -243,8 +355,6 @@ struct AdminDashboardView: View {
             AdminLiveStreamView()
         case .payments:
             AdminPaymentsView()
-        case .users:
-            AdminUsersView()
         case .pushNotify:
             AdminPushNotifyView()
         case .adminRoles:

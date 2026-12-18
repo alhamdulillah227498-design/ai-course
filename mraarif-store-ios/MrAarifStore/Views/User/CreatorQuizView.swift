@@ -1,16 +1,15 @@
 import SwiftUI
 
-// Android CreatorQuizScreen ka basic SwiftUI version: bilingual (EN/HI)
-// creator-strategy questions, 30/day + 10/hour limit, sahi jawab = 10
-// points, explanation + auto-next countdown.
-// TODO(phase-2): Android CreatorQuizManager ka pura procedural question
-// bank port karna hai; abhi 12 curated questions rotate hote hain.
+// Android CreatorQuizScreen (audit §12): top bar "Become a Creator" +
+// YT & FB badge + points pill, language toggle nahi — EN + HI dono ek
+// saath, progress card, question/option/result/limit cards exact.
+// 30/day + 10/hour limit, sahi jawab = 10 points, auto-next countdown.
 
 struct CreatorQuizView: View {
     @EnvironmentObject private var repository: StoreRepository
     @EnvironmentObject private var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var languageHindi = false
     @State private var questionIndex = 0
     @State private var selectedOption: Int?
     @State private var points = StudentLocalStore.quizPoints
@@ -31,191 +30,409 @@ struct CreatorQuizView: View {
     private var hourlyLimitReached: Bool { hourlyAnswered >= 10 }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                headerSection
-                if dailyLimitReached {
-                    limitSection(
-                        title: "Daily Limit Reached! 🎉",
-                        detail: "Return tomorrow for 30 new creator questions and earn more points."
-                    )
-                } else if hourlyLimitReached && selectedOption == nil {
-                    limitSection(
-                        title: "Hourly Batch Completed! ⏱️",
-                        detail: "Ek ghante me 10 questions ho gaye. Thodi der baad wapas aao."
-                    )
-                } else {
-                    questionSection
+        VStack(spacing: 0) {
+            topBar
+            ScrollView {
+                VStack(spacing: 14) {
+                    progressCard
+                    if dailyLimitReached {
+                        dailyLimitCard
+                    } else if hourlyLimitReached && selectedOption == nil {
+                        hourlyLimitCard
+                    } else {
+                        questionCard
+                        if let selectedOption {
+                            resultCard(
+                                question: currentQuestion,
+                                wasCorrect: selectedOption
+                                    == currentQuestion.correctOptionIndex
+                            )
+                        }
+                    }
                 }
+                .padding(16)
+                .padding(.bottom, 100)
             }
-            .padding(16)
-            .padding(.bottom, 24)
         }
         .background(AppTheme.background)
-        .navigationTitle("Creator Quiz")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(true)
         .onDisappear {
             autoNextTask?.cancel()
         }
     }
 
-    private var headerSection: some View {
-        VStack(spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(repository.appSettings.quizTitle.isEmpty
-                         ? "Become a Creator"
-                         : repository.appSettings.quizTitle)
-                        .font(.title3.bold())
+    // Audit §12.1 top bar.
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Become a Creator")
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text("Viral algorithm & monetization quiz")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
+                    Text("YT & FB")
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(StudentAndroidUI.amberDark)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(hex: 0xFEF3C7))
+                        .clipShape(RoundedRectangle(cornerRadius: 8,
+                                                    style: .continuous))
                 }
-                Spacer()
+                Text("Viral algorithm & monetization quiz")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Spacer()
+            HStack(spacing: 5) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(StudentAndroidUI.amberDark)
                 Text("\(points) pts")
-                    .font(.headline.bold())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(AppTheme.brandGradient)
-                    .clipShape(Capsule())
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
             }
-            HStack(spacing: 10) {
-                progressChip(title: "Daily Goal: \(dailyAnswered)/30 Questions",
-                             fraction: Double(dailyAnswered) / 30)
-                progressChip(title: "Hour: \(hourlyAnswered)/10",
-                             fraction: Double(hourlyAnswered) / 10)
-            }
-            Picker("Language", selection: $languageHindi) {
-                Text("English").tag(false)
-                Text("हिंदी").tag(true)
-            }
-            .pickerStyle(.segmented)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color(light: 0xFAF5FF, dark: 0x262140))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color(light: 0xDDD6FE, dark: 0x4C3D7A),
+                            lineWidth: 1)
+            )
+            .padding(.trailing, 12)
         }
-        .padding(16)
-        .studentCard()
+        .padding(.vertical, 6)
+        .background(AppTheme.surface)
     }
 
-    private func progressChip(title: String, fraction: Double) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.textPrimary)
-            ProgressView(value: min(fraction, 1))
-                .tint(AppTheme.brandPrimary)
+    // Audit §12.3 progress card.
+    private var progressCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Daily Goal: \(dailyAnswered)/30 Questions")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Text("Hour: \(hourlyAnswered)/10")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color(light: 0xF1F5F9, dark: 0x222442))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(StudentAndroidUI.violet)
+                        .frame(width: geo.size.width
+                               * CGFloat(min(dailyAnswered, 30)) / 30)
+                }
+            }
+            .frame(height: 6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(AppTheme.surfaceVariant.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(14)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
-    private func limitSection(title: String, detail: String) -> some View {
-        StudentEmptyState(systemImage: "trophy.fill",
-                          title: title,
-                          detail: detail)
-            .studentCard()
-    }
-
-    private var questionSection: some View {
+    // Audit §12.4-§12.5 question + options (EN + HI dono).
+    private var questionCard: some View {
         let question = currentQuestion
-        let options = languageHindi ? question.optionsHi : question.optionsEn
         return VStack(alignment: .leading, spacing: 14) {
-            Text("🎬 Creator Strategy Question")
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.brandPrimary)
-            Text(languageHindi ? question.questionHi : question.questionEn)
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-
-            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                optionButton(index: index, text: option, question: question)
+            HStack {
+                Text("🎬 Creator Strategy Question")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AppTheme.brandPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(light: 0xEDE9FE, dark: 0x2E2452))
+                    .clipShape(RoundedRectangle(cornerRadius: 8,
+                                                style: .continuous))
+                Spacer()
+                if countdown > 0 {
+                    Text("Next in \(countdown)s")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color(hex: 0xB45309))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: 0xFEF3C7))
+                        .clipShape(RoundedRectangle(cornerRadius: 8,
+                                                    style: .continuous))
+                }
             }
-
-            if let selectedOption {
-                explanationSection(question: question,
-                                   wasCorrect: selectedOption == question.correctOptionIndex)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(question.questionEn)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text(question.questionHi)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            ForEach(Array(question.optionsEn.enumerated()),
+                    id: \.offset) { index, optionEn in
+                optionButton(
+                    index: index,
+                    textEn: optionEn,
+                    textHi: question.optionsHi.indices.contains(index)
+                        ? question.optionsHi[index] : "",
+                    question: question
+                )
             }
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .studentCard()
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
-    private func optionButton(index: Int,
-                              text: String,
+    private func optionButton(index: Int, textEn: String, textHi: String,
                               question: CreatorQuizQuestion) -> some View {
         let isSelected = selectedOption == index
         let isCorrect = index == question.correctOptionIndex
         let showResult = selectedOption != nil
         let background: Color = {
-            if showResult && isCorrect { return AppTheme.accentSuccess.opacity(0.18) }
-            if showResult && isSelected && !isCorrect { return AppTheme.accentCoral.opacity(0.18) }
-            return AppTheme.surfaceVariant.opacity(0.6)
+            if showResult && isCorrect {
+                return Color(light: 0xF0FDF4, dark: 0x062E1A)
+            }
+            if showResult && isSelected && !isCorrect {
+                return Color(light: 0xFEF2F2, dark: 0x3B1212)
+            }
+            return AppTheme.surface
         }()
         let borderColor: Color = {
-            if showResult && isCorrect { return AppTheme.accentSuccess }
-            if showResult && isSelected && !isCorrect { return AppTheme.accentCoral }
+            if showResult && isCorrect { return Color(hex: 0x22C55E) }
+            if showResult && isSelected && !isCorrect {
+                return Color(hex: 0xEF4444)
+            }
             return AppTheme.border
         }()
         return Button {
             answer(index: index, question: question)
         } label: {
-            HStack(spacing: 10) {
-                Text(["A", "B", "C", "D"][min(index, 3)])
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(AppTheme.brandPrimary)
-                    .clipShape(Circle())
-                Text(text)
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .multilineTextAlignment(.leading)
-                Spacer()
-                if showResult && isCorrect {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(AppTheme.accentSuccess)
-                } else if showResult && isSelected {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(AppTheme.accentCoral)
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(showResult && isCorrect
+                              ? Color(hex: 0x22C55E)
+                              : (showResult && isSelected
+                                 ? Color(hex: 0xEF4444)
+                                 : Color(light: 0xF1F5F9, dark: 0x222442)))
+                        .frame(width: 32, height: 32)
+                    if showResult && isCorrect {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else if showResult && isSelected {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text(["A", "B", "C", "D"][min(index, 3)])
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(textEn)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(showResult && isCorrect
+                                         ? Color(hex: 0x22C55E)
+                                         : AppTheme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    if !textHi.isEmpty {
+                        Text(textHi)
+                            .font(.system(size: 12))
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                Spacer()
             }
-            .padding(12)
+            .padding(14)
             .background(background)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(borderColor, lineWidth: 1.2)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(selectedOption != nil)
     }
 
-    private func explanationSection(question: CreatorQuizQuestion,
-                                    wasCorrect: Bool) -> some View {
+    // Audit §12.6 result card.
+    private func resultCard(question: CreatorQuizQuestion,
+                            wasCorrect: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(wasCorrect ? "Correct! +10 points 🎉" : "Galat jawab — sahi jawab upar green me hai")
-                .font(.subheadline.bold())
-                .foregroundStyle(wasCorrect ? AppTheme.accentSuccess : AppTheme.accentCoral)
-            Text(languageHindi ? question.explanationHi : question.explanationEn)
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.textSecondary)
-            StudentPrimaryButton(
-                title: countdown > 0 ? "Next in \(countdown)s" : "Next Question",
-                systemImage: "arrow.right.circle.fill"
-            ) {
-                nextQuestion()
+            HStack(spacing: 8) {
+                Image(systemName: wasCorrect
+                      ? "checkmark.circle.fill" : "lightbulb.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(wasCorrect
+                                     ? StudentAndroidUI.green16
+                                     : StudentAndroidUI.amberDark)
+                Text(wasCorrect
+                     ? "Awesome! +10 Points Earned! 🌟"
+                     : "Creator Strategy Tip 💡")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
             }
-            if countdown > 0 {
-                Text("Auto next in \(countdown)s")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textMuted)
+            Text(question.explanationEn)
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.textPrimary)
+            Text(question.explanationHi)
+                .font(.system(size: 12))
+                .foregroundStyle(AppTheme.textSecondary)
+            HStack {
+                Text(countdown > 0 ? "Auto next in \(countdown)s" : "")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(AppTheme.textSecondary)
+                Spacer()
+                Button {
+                    nextQuestion()
+                } label: {
+                    Text("Next Now ➔")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(StudentAndroidUI.violet)
+                        .clipShape(RoundedRectangle(cornerRadius: 10,
+                                                    style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.top, 4)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(wasCorrect
+                    ? Color(light: 0xF0FDF4, dark: 0x062E1A)
+                    : Color(light: 0xFFFBEB, dark: 0x332305))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(wasCorrect
+                        ? Color(hex: 0x86EFAC) : Color(hex: 0xFDE68A),
+                        lineWidth: 1)
+        )
+    }
+
+    // Audit §12.7 daily limit card.
+    private var dailyLimitCard: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color(hex: 0xFEF3C7))
+                    .frame(width: 72, height: 72)
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(StudentAndroidUI.amberDark)
+            }
+            Text("Daily Limit Reached! 🎉")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+            Text("You have completed all 30 questions for today (\(dailyAnswered)/30). Excellent work mastering YouTube and Facebook creator strategies!")
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.textSecondary)
+                .multilineTextAlignment(.center)
+            Text("Return tomorrow for 30 new creator questions and earn more points.")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AppTheme.textPrimary)
+                .multilineTextAlignment(.center)
+            Button {
+                dismiss()
+            } label: {
+                Text("Back to Home")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(StudentAndroidUI.violet)
+                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+    }
+
+    // Audit §12.8 hourly limit card.
+    private var hourlyLimitCard: some View {
+        let minutesLeft = 60 - Calendar.current.component(.minute, from: Date())
+        return VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color(light: 0xEDE9FE, dark: 0x2E2452))
+                    .frame(width: 72, height: 72)
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(AppTheme.brandPrimary)
+            }
+            Text("Hourly Batch Completed! ⏱️")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("You've answered 10/10 questions in this 1-hour window. Take a break to apply these strategies!")
+                .font(.system(size: 13))
+                .foregroundStyle(AppTheme.textSecondary)
+                .multilineTextAlignment(.center)
+            Text("Next 10 questions unlock in ~\(minutesLeft) minutes\n(Today's progress: \(dailyAnswered)/30)")
+                .font(.system(size: 12))
+                .foregroundStyle(AppTheme.textPrimary)
+                .multilineTextAlignment(.center)
+                .padding(12)
+                .frame(maxWidth: .infinity)
+                .background(Color(light: 0xF1F5F9, dark: 0x222442))
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+            Button {
+                dismiss()
+            } label: {
+                Text("Back to Home")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
     // MARK: - Actions

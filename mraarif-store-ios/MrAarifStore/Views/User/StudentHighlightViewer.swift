@@ -1,38 +1,61 @@
 import SwiftUI
 import AVKit
 
-// Android highlights/stories reel viewer ka basic SwiftUI version:
-// fullscreen paging swipe, like toggle, view count increment.
-// Video: direct mp4/hls AVPlayer se, warna external link button.
+// Android highlight viewer (audit §3.9-§3.10): fullscreen black, media
+// full-bleed, top/bottom gradients, bottom-left title + views,
+// bottom-right vertical like/views actions, top-left close X circle.
+// Vertical swipe reel style, like tap toggle, view count increment.
 
 struct StudentHighlightViewer: View {
     let highlights: [HighlightItem]
     let startId: String
 
-    @EnvironmentObject private var repository: StoreRepository
     @Environment(\.dismiss) private var dismiss
     @State private var selection: String = ""
 
     var body: some View {
-        NavigationStack {
+        ZStack(alignment: .topLeading) {
             TabView(selection: $selection) {
                 ForEach(highlights) { item in
                     StudentHighlightPage(item: item)
                         .tag(item.id)
+                        .rotationEffect(.degrees(-90))
+                        .frame(
+                            width: UIScreen.main.bounds.height,
+                            height: UIScreen.main.bounds.width
+                        )
                 }
             }
+            .frame(
+                width: UIScreen.main.bounds.height,
+                height: UIScreen.main.bounds.width
+            )
+            .rotationEffect(.degrees(90), anchor: .topLeading)
+            .offset(x: UIScreen.main.bounds.width)
             .tabViewStyle(.page(indexDisplayMode: .never))
             .background(Color.black)
-            .navigationTitle("Highlights & Stories")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Band karo") { dismiss() }
+            .ignoresSafeArea()
+
+            Button {
+                dismiss()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(Color.black.opacity(0.4))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
                 }
             }
-            .onAppear {
-                selection = startId
-            }
+            .buttonStyle(.plain)
+            .padding(.leading, 16)
+            .padding(.top, 12)
+        }
+        .background(Color.black)
+        .ignoresSafeArea()
+        .onAppear {
+            selection = startId
         }
     }
 }
@@ -47,46 +70,85 @@ struct StudentHighlightPage: View {
     @State private var player: AVPlayer?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack {
+            Color.black
             mediaSection
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
 
-            VStack(alignment: .leading, spacing: 8) {
-                if !item.title.isEmpty {
-                    Text(item.title)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                }
-                Text("\(StudentFormat.compactCount(item.viewsCount)) views • \(StudentFormat.compactCount(likesCount)) likes")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.85))
-                HStack(spacing: 16) {
-                    Button {
-                        toggleLike()
-                    } label: {
-                        Label("\(likesCount)",
-                              systemImage: isLiked ? "heart.fill" : "heart")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(isLiked ? AppTheme.accentCoral : .white)
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.black.opacity(0.7), .clear],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 110)
+                Spacer()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.9)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 170)
+            }
+            .allowsHitTesting(false)
+
+            VStack {
+                Spacer()
+                HStack(alignment: .bottom, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.title.isEmpty
+                             ? "Creator Highlight" : item.title)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.leading)
+                        HStack(spacing: 5) {
+                            Image(systemName: "eye.fill")
+                                .font(.system(size: 13))
+                            Text("\(item.viewsCount) views")
+                                .font(.system(size: 12))
+                        }
+                        .foregroundStyle(Color(hex: 0xD1D5DB))
                     }
-                    if item.isVideo && !StudentFormat.isDirectVideo(item.mediaUrl),
-                       let url = StudentFormat.url(item.mediaUrl) {
-                        Button {
-                            openURL(url)
-                        } label: {
-                            Label("Watch Now", systemImage: "play.fill")
-                                .font(.subheadline.bold())
+                    Spacer()
+                    VStack(spacing: 16) {
+                        VStack(spacing: 4) {
+                            Button {
+                                toggleLike()
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.black.opacity(0.2))
+                                        .frame(width: 52, height: 52)
+                                    Image(systemName: isLiked
+                                          ? "heart.fill" : "heart")
+                                        .font(.system(size: 28))
+                                        .foregroundStyle(isLiked
+                                                         ? Color(hex: 0xEF4444)
+                                                         : .white)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            Text("\(likesCount)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        VStack(spacing: 4) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.black.opacity(0.2))
+                                    .frame(width: 52, height: 52)
+                                Image(systemName: "eye.fill")
+                                    .font(.system(size: 24))
+                                    .foregroundStyle(.white)
+                            }
+                            Text("\(item.viewsCount)")
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 28)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(colors: [.clear, .black.opacity(0.75)],
-                               startPoint: .top, endPoint: .bottom)
-            )
         }
         .onAppear {
             isLiked = StudentLocalStore.likedHighlightIds().contains(item.id)
@@ -111,13 +173,31 @@ struct StudentHighlightPage: View {
                         player?.play()
                     }
                 }
+        } else if item.isVideo, let url = StudentFormat.url(item.mediaUrl) {
+            // YouTube/external video: thumbnail par tap = browser player.
+            Button {
+                openURL(url)
+            } label: {
+                ZStack {
+                    StudentRemoteImage(
+                        urlString: item.thumbnailUrl.isEmpty
+                            ? item.mediaUrl : item.thumbnailUrl,
+                        systemFallback: "sparkles",
+                        contentMode: .fill
+                    )
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 64))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+            }
+            .buttonStyle(.plain)
         } else {
             StudentRemoteImage(
-                urlString: item.thumbnailUrl.isEmpty ? item.mediaUrl : item.thumbnailUrl,
+                urlString: item.thumbnailUrl.isEmpty
+                    ? item.mediaUrl : item.thumbnailUrl,
                 systemFallback: "sparkles",
                 contentMode: .fill
             )
-            .clipped()
         }
     }
 

@@ -1,8 +1,23 @@
 import SwiftUI
 
-// Prompt & Posts (Android fullscreen WebView ka native SwiftUI version):
-// post list + detail, blocks render — header / text / cctext (copy prompt
-// button) / image.
+// Prompt & Posts (Android WebView ka native version, audit §14):
+// black/white neutral design, brand purple bilkul nahi. Uppercase
+// titles, dark code box 3-line collapse, copy toast.
+
+private enum PromptNeutral {
+    static let bg = Color(hex: 0xFAFAFA)
+    static let card = Color.white
+    static let border = Color(hex: 0xE5E5E5)
+    static let text900 = Color(hex: 0x171717)
+    static let text800 = Color(hex: 0x262626)
+    static let text700 = Color(hex: 0x404040)
+    static let text500 = Color(hex: 0x737373)
+    static let text400 = Color(hex: 0xA3A3A3)
+    static let text300 = Color(hex: 0xD4D4D4)
+    static let iconBg = Color(hex: 0xF5F5F5)
+    static let emerald = Color(hex: 0x34D399)
+    static let greenDot = Color(hex: 0x22C55E)
+}
 
 struct PromptPostsView: View {
     var body: some View {
@@ -15,7 +30,9 @@ struct PromptPostsView: View {
 
 struct StudentPromptPostsListView: View {
     @EnvironmentObject private var repository: StoreRepository
+    @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
+    @State private var searchExpanded = false
 
     private var filteredPosts: [PromptPost] {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
@@ -27,47 +44,216 @@ struct StudentPromptPostsListView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                StudentSearchField(text: $searchText,
-                                   placeholder: "Search prompts & posts…")
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-
-                if repository.isRefreshing && repository.promptPosts.isEmpty {
-                    StudentLoadingRow()
-                } else if filteredPosts.isEmpty {
-                    StudentEmptyState(
-                        systemImage: "text.bubble.fill",
-                        title: searchText.isEmpty
-                            ? "No posts available right now."
-                            : "No results found for '\(searchText)'",
-                        detail: "Neeche kheench kar refresh karo."
-                    )
-                } else {
-                    LazyVStack(spacing: 12) {
-                        ForEach(filteredPosts) { post in
-                            NavigationLink {
-                                StudentPromptPostDetailView(post: post)
-                            } label: {
-                                StudentPromptPostCard(post: post)
-                            }
-                            .buttonStyle(.plain)
-                        }
+        VStack(spacing: 0) {
+            nativeTopBar
+            htmlHeader
+            if searchExpanded {
+                searchBar
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Published Posts (\(filteredPosts.count))")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(PromptNeutral.text400)
+                            .textCase(.uppercase)
+                            .tracking(1)
+                        Spacer()
+                        Text("Tap to View")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(PromptNeutral.text400)
+                            .textCase(.uppercase)
+                            .tracking(1)
                     }
                     .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+
+                    if repository.isRefreshing && repository.promptPosts.isEmpty {
+                        ProgressView()
+                            .frame(width: 36, height: 36)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 48)
+                    } else if filteredPosts.isEmpty {
+                        emptyState
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(filteredPosts) { post in
+                                NavigationLink {
+                                    StudentPromptPostDetailView(post: post)
+                                } label: {
+                                    StudentPromptPostCard(post: post)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
                 }
+                .padding(.bottom, 100)
             }
-            .padding(.bottom, 24)
         }
-        .background(AppTheme.background)
-        .navigationTitle("Prompt & Posts")
+        .background(PromptNeutral.bg)
+        .navigationBarHidden(true)
         .refreshable {
             await repository.refresh()
         }
     }
+
+    // Audit §14.1 native top bar.
+    private var nativeTopBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(PromptNeutral.text900)
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Prompt & Posts")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(PromptNeutral.text900)
+                Text("Live Community Prompts")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: 0x71717A))
+            }
+            Spacer()
+            Button {
+                Task { await repository.refresh() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color(hex: 0x71717A))
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x71717A))
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color.white)
+    }
+
+    // Audit §14.1 HTML header.
+    private var htmlHeader: some View {
+        ZStack {
+            VStack(spacing: 4) {
+                Text("PROMPT & POSTS")
+                    .font(.system(size: 19, weight: .black))
+                    .foregroundStyle(PromptNeutral.text900)
+                    .tracking(1)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(PromptNeutral.greenDot)
+                        .frame(width: 7, height: 7)
+                    Text("LIVE COMMUNITY FEED")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(PromptNeutral.text400)
+                        .tracking(2)
+                }
+            }
+            HStack {
+                Spacer()
+                Button {
+                    withAnimation {
+                        searchExpanded.toggle()
+                        if !searchExpanded { searchText = "" }
+                    }
+                } label: {
+                    Image(systemName: searchExpanded
+                          ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(PromptNeutral.text900)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Color.white)
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 2) {
+                Rectangle().fill(PromptNeutral.border).frame(height: 1)
+                Rectangle().fill(PromptNeutral.border).frame(height: 1)
+            }
+        }
+    }
+
+    // Audit §14.2 toggle search.
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(PromptNeutral.text400)
+            TextField("Search posts or prompts...", text: $searchText)
+                .font(.system(size: 13))
+                .foregroundStyle(PromptNeutral.text900)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Text("✕")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(PromptNeutral.text500)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color(hex: 0xD4D4D4), lineWidth: 1)
+        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(PromptNeutral.bg)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(PromptNeutral.border).frame(height: 1)
+        }
+    }
+
+    // Audit §14.5.
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(PromptNeutral.iconBg)
+                    .frame(width: 48, height: 48)
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(PromptNeutral.text400)
+            }
+            Text("No posts available yet")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(PromptNeutral.text700)
+            Text("New prompts and posts will appear here once published by the administrator.")
+                .font(.system(size: 12))
+                .foregroundStyle(PromptNeutral.text400)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 96)
+        .padding(.horizontal, 24)
+    }
 }
 
+// Audit §14.4 post card.
 struct StudentPromptPostCard: View {
     let post: PromptPost
 
@@ -75,150 +261,194 @@ struct StudentPromptPostCard: View {
         post.blocks.filter { $0.type == "cctext" }.count
     }
 
-    private var previewText: String {
-        post.blocks.first { $0.type == "text" || $0.type == "header" }?.content ?? ""
-    }
-
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AppTheme.brandGradient)
-                    .frame(width: 52, height: 52)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.black)
+                    .frame(width: 36, height: 36)
                 Text(">_" )
-                    .font(.headline.bold())
-                    .foregroundStyle(.white)
+                    .font(.system(size: 14, weight: .heavy))
+                    .foregroundStyle(PromptNeutral.emerald)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(post.title.isEmpty ? "Prompt Post" : post.title)
-                    .font(.subheadline.bold())
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(post.title.isEmpty ? "UNTITLED POST" : post.title.uppercased())
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundStyle(PromptNeutral.text900)
+                    .lineLimit(1)
                     .multilineTextAlignment(.leading)
-                if !previewText.isEmpty {
-                    Text(previewText)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                HStack(spacing: 10) {
-                    if copyCount > 0 {
-                        Label("\(copyCount) copy prompt\(copyCount == 1 ? "" : "s")",
-                              systemImage: "doc.on.doc.fill")
-                    }
-                    if post.createdAt > 0 {
-                        Text(StudentFormat.dateText(millis: post.createdAt))
+                if copyCount > 0 {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(PromptNeutral.greenDot)
+                            .frame(width: 6, height: 6)
+                        Text("\(copyCount) copy prompt\(copyCount == 1 ? "" : "s") available")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(PromptNeutral.text400)
                     }
                 }
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textMuted)
             }
             Spacer()
             Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.textMuted)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(PromptNeutral.text300)
         }
         .padding(14)
-        .studentCard()
+        .background(PromptNeutral.card)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(PromptNeutral.border, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
     }
 }
 
-// MARK: - Post detail (blocks)
+// MARK: - Post detail (audit §14.6-§14.9)
 
 struct StudentPromptPostDetailView: View {
     let post: PromptPost
-    @State private var copiedBlockId: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var expandedBlocks: Set<String> = []
+    @State private var showCopiedToast = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(post.title.isEmpty ? "Prompt Post" : post.title)
-                        .font(.title2.bold())
-                        .foregroundStyle(AppTheme.textPrimary)
-                    if post.createdAt > 0 {
-                        Text(StudentFormat.dateText(millis: post.createdAt))
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "arrow.left")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(PromptNeutral.text900)
+                                .frame(width: 38, height: 38)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
                     }
-                }
+                    Text(post.title.isEmpty
+                         ? "UNTITLED POST" : post.title.uppercased())
+                        .font(.system(size: 19, weight: .black))
+                        .foregroundStyle(PromptNeutral.text900)
+                        .tracking(1)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                        .padding(.bottom, 12)
 
-                if post.blocks.isEmpty {
-                    StudentEmptyState(systemImage: "text.bubble.fill",
-                                      title: "Is post me abhi content nahi hai")
-                } else {
                     ForEach(post.blocks) { block in
                         blockView(block)
                     }
+
+                    Text("• End of Post •")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PromptNeutral.text400)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(PromptNeutral.iconBg)
+                        .clipShape(Capsule())
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 32)
+                        .padding(.bottom, 16)
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 100)
             }
-            .padding(16)
-            .padding(.bottom, 24)
+            if showCopiedToast {
+                Text("Prompt copied to clipboard!")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background(PromptNeutral.text900)
+                    .clipShape(Capsule())
+                    .padding(.bottom, 28)
+                    .transition(.opacity)
+            }
         }
-        .background(AppTheme.background)
-        .navigationTitle("Prompt & Posts")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(PromptNeutral.bg)
+        .navigationBarHidden(true)
     }
 
     @ViewBuilder
     private func blockView(_ block: PromptPostBlock) -> some View {
         switch block.type {
         case "header":
-            Text(block.content)
-                .font(.title3.bold())
-                .foregroundStyle(AppTheme.textPrimary)
+            Text(block.content.uppercased())
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(PromptNeutral.text900)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case "image":
             StudentRemoteImage(urlString: block.content,
                                systemFallback: "photo.fill")
                 .frame(maxWidth: .infinity)
-                .frame(height: 240)
+                .frame(height: 288)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
         case "cctext":
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("Copy Prompt", systemImage: "terminal.fill")
-                        .font(.caption.bold())
-                        .foregroundStyle(AppTheme.brandPrimary)
-                    Spacer()
-                    Button {
-                        StudentClipboard.copy(block.content)
-                        copiedBlockId = block.id
-                    } label: {
-                        Label(copiedBlockId == block.id ? "Copied ✓" : "Copy",
-                              systemImage: "doc.on.doc.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(copiedBlockId == block.id
-                                        ? AppTheme.accentSuccess
-                                        : AppTheme.brandPrimary)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Text(block.content)
-                    .font(.system(.subheadline, design: .monospaced))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(14)
-            .background(AppTheme.surfaceVariant)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(AppTheme.brandPrimary.opacity(0.2), lineWidth: 1)
-            )
+            codeBlock(block)
         default:
             Text(block.content)
-                .font(.body)
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(.system(size: 14.5))
+                .foregroundStyle(PromptNeutral.text800)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // Dark code box, 3-line collapse (audit §14.7).
+    private func codeBlock(_ block: PromptPostBlock) -> some View {
+        let isExpanded = expandedBlocks.contains(block.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                Text(block.content)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Color(hex: 0xE5E5E5))
+                    .textSelection(.enabled)
+                    .lineLimit(isExpanded ? nil : 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .padding(.trailing, 36)
+                Button {
+                    StudentClipboard.copy(block.content)
+                    withAnimation { showCopiedToast = true }
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_800_000_000)
+                        withAnimation { showCopiedToast = false }
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(PromptNeutral.text400)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Color(hex: 0x171717))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Button {
+                if isExpanded {
+                    expandedBlocks.remove(block.id)
+                } else {
+                    expandedBlocks.insert(block.id)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(isExpanded ? "Show less" : "Show more")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(PromptNeutral.text900)
+                    Text(isExpanded
+                         ? "• collapse to 3 lines"
+                         : "• tap to expand full text")
+                        .font(.system(size: 9))
+                        .foregroundStyle(PromptNeutral.text400)
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 }

@@ -1,9 +1,31 @@
 import SwiftUI
+import Network
 
-// Android payment bottom sheet ka SwiftUI version (course + app dono):
-// coupon apply (20/50/100%), QR code, UPI ID copy, Pay via UPI App
-// (iOS par best-effort deep link), UTR submit -> payments PENDING.
+// Android payment bottom sheet (course + app, audit §11): "Secure
+// Payment", coupon dialog se pehle apply hota hai (sheet ke andar coupon
+// input nahi), QR + Save QR, Pay UPI ID copy, Proceed to Pay (teal),
+// UTR submit -> payments PENDING, phir sheet band (success screen nahi).
 // Coupon 100% = bina payment direct unlock (onCoupon100Unlock callback).
+
+/// Offline state ke liye chhota network monitor (audit §11.10).
+final class StudentNetworkMonitor: ObservableObject {
+    @Published var isOnline = true
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "student.network.monitor")
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                self?.isOnline = path.status == .satisfied
+            }
+        }
+        monitor.start(queue: queue)
+    }
+
+    deinit {
+        monitor.cancel()
+    }
+}
 
 struct StudentPaymentSheetView: View {
     let itemId: String
@@ -18,6 +40,8 @@ struct StudentPaymentSheetView: View {
     let coupon20Qr: String
     let coupon50Qr: String
     let coupon100Qr: String
+    /// Coupon dialog se apply hua discount (0/20/50/100).
+    var initialDiscount: Int = 0
     /// Coupon 100% par caller unlock karega (course: user_courses, app: local).
     var onCoupon100Unlock: (() async throws -> Void)? = nil
     var onSubmitted: (() -> Void)? = nil
@@ -26,15 +50,12 @@ struct StudentPaymentSheetView: View {
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @StateObject private var network = StudentNetworkMonitor()
 
-    @State private var couponInput = ""
     @State private var appliedDiscount = 0
-    @State private var couponMessage: String?
     @State private var utrInput = ""
     @State private var isSubmitting = false
     @State private var submitError: String?
-    @State private var submitted = false
-    @State private var unlocked = false
     @State private var upiCopied = false
     @State private var showUpiAlert = false
 
@@ -63,176 +84,164 @@ struct StudentPaymentSheetView: View {
         return "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=\(encoded)"
     }
 
+    private var qrLabel: String {
+        if appliedDiscount > 0
+            && ((appliedDiscount == 20 && !coupon20Qr.isEmpty)
+                || (appliedDiscount == 50 && !coupon50Qr.isEmpty)
+                || (appliedDiscount == 100 && !coupon100Qr.isEmpty)) {
+            return "Coupon Discount QR Code"
+        }
+        return isApp ? "App-Dedicated QR Code & UPI" : "Course-Dedicated QR Code"
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    headerSection
-                    if submitted {
-                        successSection(
-                            icon: "clock.badge.checkmark.fill",
-                            title: "Verification Pending ⏳ (Admin Will Approve)",
-                            detail: "Aapka UTR submit ho gaya hai. Admin approve karte hi access unlock ho jayega."
-                        )
-                    } else if unlocked {
-                        successSection(
-                            icon: "checkmark.seal.fill",
-                            title: "Unlocked Successfully 🎉",
-                            detail: "Coupon 100% applied — ab aap isse use kar sakte hain."
-                        )
-                    } else {
-                        couponSection
-                        if appliedDiscount == 100 {
-                            StudentPrimaryButton(
-                                title: "Unlock Free (100% OFF)",
-                                systemImage: "lock.open.fill",
-                                isLoading: isSubmitting
-                            ) {
-                                unlockWithCoupon100()
-                            }
-                        } else {
-                            qrSection
-                            upiSection
-                            utrSection
-                        }
-                        if let submitError {
-                            Text(submitError)
-                                .font(.footnote)
-                                .foregroundStyle(AppTheme.accentCoral)
-                                .multilineTextAlignment(.center)
-                        }
-                    }
+        ScrollView {
+            VStack(spacing: 16) {
+                headerSection
+                if appliedDiscount == 100 {
+                    unlockButton
+                } else {
+                    qrSection
+                    upiSection
+                    utrSection
                 }
-                .padding(20)
-            }
-            .background(AppTheme.background)
-            .navigationTitle(isApp ? "Pay to Download" : "Buy Course")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Band karo") { dismiss() }
+                if let submitError {
+                    Text(submitError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: 0xDC2626))
+                        .multilineTextAlignment(.center)
                 }
             }
-            .alert("UPI App nahi khula", isPresented: $showUpiAlert) {
-                Button("UPI ID Copy karo") {
-                    StudentClipboard.copy(effectiveUpi)
-                    upiCopied = true
-                }
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("iPhone par UPI deep link har app me kaam nahi karta. QR scan karo ya UPI ID copy karke apne UPI app (Google Pay / PhonePe / Paytm) se pay karo.")
+            .padding(20)
+        }
+        .background(AppTheme.background)
+        .presentationDetents([.large])
+        .onAppear {
+            appliedDiscount = initialDiscount
+        }
+        .alert("No UPI payment app found. Please copy Pay UPI ID or scan QR.",
+               isPresented: $showUpiAlert) {
+            Button("Copy Pay UPI ID") {
+                StudentClipboard.copy(effectiveUpi)
+                upiCopied = true
             }
+            Button("OK", role: .cancel) {}
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Header (audit §11.1-§11.2)
 
     private var headerSection: some View {
         VStack(spacing: 6) {
-            Text(itemTitle)
-                .font(.headline)
+            Text("Secure Payment")
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(AppTheme.textPrimary)
-                .multilineTextAlignment(.center)
-            HStack(spacing: 8) {
-                if appliedDiscount > 0 {
-                    Text(StudentFormat.price(price))
-                        .strikethrough()
-                        .foregroundStyle(AppTheme.textMuted)
-                }
-                Text("Pay \(StudentFormat.price(finalPrice))")
-                    .font(.title2.bold())
-                    .foregroundStyle(AppTheme.brandPrimary)
-                if appliedDiscount > 0 {
-                    StudentBadge(text: "\(appliedDiscount)% OFF",
-                                 color: AppTheme.accentSuccess)
-                }
+            if appliedDiscount > 0 {
+                Text("🎟️ Coupon Applied! \(appliedDiscount)% OFF")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(StudentAndroidUI.green16)
+                Text("( Pay \(Int(finalPrice.rounded())) ₹ Now on UPI )")
+                    .font(.system(size: 16, weight: .heavy))
+                    .foregroundStyle(AppTheme.textPrimary)
+            } else {
+                Text("Pay \(StudentFormat.price(price)) for '\(itemTitle)'")
+                    .font(.system(size: 13))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
             }
             Text("Validity : Lifetime")
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(StudentAndroidUI.green16)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private var couponSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(appliedDiscount > 0
-                 ? "🎟️ Coupon Applied! \(appliedDiscount)% OFF"
-                 : "🎟️ Use coupon code")
-                .font(.subheadline.bold())
-                .foregroundStyle(AppTheme.textPrimary)
-            HStack(spacing: 10) {
-                TextField("Coupon code", text: $couponInput)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(AppTheme.chipBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Button("Apply") { applyCoupon() }
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 11)
-                    .background(AppTheme.brandPrimary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    private var unlockButton: some View {
+        Button {
+            unlockWithCoupon100()
+        } label: {
+            HStack(spacing: 8) {
+                if isSubmitting {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "lock.open.fill")
+                }
+                Text("Unlock Free (100% OFF)")
+                    .font(.system(size: 13.5, weight: .bold))
             }
-            if let couponMessage {
-                Text(couponMessage)
-                    .font(.caption)
-                    .foregroundStyle(appliedDiscount > 0
-                                     ? AppTheme.accentSuccess
-                                     : AppTheme.accentCoral)
-            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(AppTheme.brandPrimary)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .padding(16)
-        .studentCard()
+        .buttonStyle(.plain)
+        .disabled(isSubmitting)
     }
+
+    // MARK: - QR (audit §11.4-§11.5)
 
     private var qrSection: some View {
         VStack(spacing: 12) {
-            Text("Scan QR to Pay \(StudentFormat.price(finalPrice))")
-                .font(.subheadline.bold())
-                .foregroundStyle(AppTheme.textPrimary)
+            Text(qrLabel)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(StudentAndroidUI.green16)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color(hex: 0xE8F5E9))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             if effectiveQrUrl.isEmpty {
-                StudentEmptyState(
-                    systemImage: "qrcode",
-                    title: "QR available nahi hai",
-                    detail: "Neeche diye UPI ID par pay karke UTR submit karo."
-                )
+                Text("QR code is not available. Please pay on the Pay UPI ID below and submit your UTR.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
             } else {
                 StudentRemoteImage(urlString: effectiveQrUrl,
                                    systemFallback: "qrcode",
                                    contentMode: .fit)
-                    .frame(width: 230, height: 230)
+                    .frame(width: 220, height: 220)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 18,
+                                                style: .continuous))
+                    .padding(8)
+                    .background(AppTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 18,
+                                                style: .continuous))
                 if let qrLink = StudentFormat.url(effectiveQrUrl) {
                     Link(destination: qrLink) {
-                        Label("Save QR Code", systemImage: "arrow.down.circle.fill")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(AppTheme.brandPrimary)
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 16))
+                            Text("Save QR Code")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(AppTheme.brandPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12,
+                                             style: .continuous)
+                                .stroke(AppTheme.brandPrimary, lineWidth: 1)
+                        )
                     }
                 }
-                Text("QR image browser me khulegi — wahan se save kar sakte ho.")
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textMuted)
             }
         }
-        .padding(16)
         .frame(maxWidth: .infinity)
-        .studentCard()
     }
+
+    // MARK: - UPI (audit §11.6-§11.7)
 
     private var upiSection: some View {
         VStack(spacing: 12) {
             if !effectiveUpi.isEmpty {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("UPI ID")
-                            .font(.caption)
+                        Text("Pay UPI ID")
+                            .font(.system(size: 11))
                             .foregroundStyle(AppTheme.textSecondary)
                         Text(effectiveUpi)
-                            .font(.subheadline.bold())
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(AppTheme.textPrimary)
                             .lineLimit(1)
                     }
@@ -241,93 +250,150 @@ struct StudentPaymentSheetView: View {
                         StudentClipboard.copy(effectiveUpi)
                         upiCopied = true
                     } label: {
-                        Label(upiCopied ? "Copied ✓" : "Copy",
-                              systemImage: "doc.on.doc.fill")
-                            .font(.subheadline.bold())
+                        Image(systemName: "doc.on.doc.fill")
+                            .font(.system(size: 18))
                             .foregroundStyle(AppTheme.brandPrimary)
+                            .frame(width: 40, height: 40)
                     }
+                    .buttonStyle(.plain)
                 }
-                StudentPrimaryButton(
-                    title: "( Pay \(Int(finalPrice.rounded())) ₹ Now on UPI )",
-                    systemImage: "indianrupeesign.circle.fill"
-                ) {
+                .padding(14)
+                .background(Color(hex: 0xF0EFFF))
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+                if upiCopied {
+                    Text("Pay UPI ID Copied to clipboard!")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.accentSuccess)
+                }
+                Button {
                     payViaUpiApp()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "creditcard.fill")
+                            .font(.system(size: 18))
+                        Text("Proceed to Pay")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(Color(hex: 0x0D9488))
+                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
         }
-        .padding(16)
-        .studentCard()
     }
+
+    // MARK: - UTR (audit §11.8-§11.11)
 
     private var utrSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Fill Payment Detail After Pay")
-                .font(.subheadline.bold())
+                .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(AppTheme.textPrimary)
-            TextField("UTR or UPI Transaction ID", text: $utrInput)
-                .keyboardType(.numbersAndPunctuation)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
-                .background(AppTheme.chipBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text("Enter 12-digit UTR or Transaction Ref ID from your payment app (Google Pay, PhonePe, Paytm, etc.)")
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
-            StudentPrimaryButton(
-                title: "Submit for Verification",
-                systemImage: "checkmark.shield.fill",
-                isLoading: isSubmitting,
-                isEnabled: !utrInput.trimmingCharacters(in: .whitespaces).isEmpty
-            ) {
-                submitUtr()
-            }
-        }
-        .padding(16)
-        .studentCard()
-    }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(StudentAndroidUI.lavenderBg)
+                .clipShape(RoundedRectangle(cornerRadius: 10,
+                                            style: .continuous))
+                .frame(maxWidth: .infinity)
 
-    private func successSection(icon: String, title: String, detail: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 52))
-                .foregroundStyle(AppTheme.accentSuccess)
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-                .multilineTextAlignment(.center)
-            Text(detail)
-                .font(.subheadline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isApp
+                     ? "UTR or UPI Transaction ID *"
+                     : "UTR or UPI Transaction ID")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AppTheme.brandPrimary)
+                HStack(spacing: 10) {
+                    Image(systemName: "creditcard.fill")
+                        .foregroundStyle(AppTheme.brandPrimary)
+                    TextField("e.g. 402812345678 or UPI Ref No",
+                              text: $utrInput)
+                        .font(.system(size: 14))
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 13)
+                .background(AppTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 14,
+                                            style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(AppTheme.border, lineWidth: 1)
+                )
+            }
+
+            Text("Enter 12-digit UTR or Transaction Ref ID from your payment app (Google Pay, PhonePe, Paytm, etc.)")
+                .font(.system(size: 12))
                 .foregroundStyle(AppTheme.textSecondary)
-                .multilineTextAlignment(.center)
-            StudentPrimaryButton(title: "Done") { dismiss() }
-                .padding(.top, 8)
+
+            if !network.isOnline {
+                HStack(spacing: 10) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color(hex: 0xDC2626))
+                    Text("You're offline. Connect to internet to submit verification.")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x991B1B))
+                    Spacer()
+                }
+                .padding(12)
+                .background(Color(hex: 0xFEE2E2))
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Color(hex: 0xFCA5A5), lineWidth: 1)
+                )
+            }
+
+            Button {
+                submitUtr()
+            } label: {
+                HStack(spacing: 8) {
+                    if isSubmitting {
+                        ProgressView().tint(.white)
+                    }
+                    Text(network.isOnline
+                         ? "Submit for Verification"
+                         : "Offline - Connect to Submit")
+                        .font(.system(size: 13.5, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(network.isOnline
+                            ? AppTheme.brandPrimary
+                            : Color(hex: 0x94A3B8))
+                .clipShape(RoundedRectangle(cornerRadius: 14,
+                                            style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSubmitting || !network.isOnline
+                      || utrInput.trimmingCharacters(in: .whitespaces).isEmpty)
+
+            Button {
+                dismiss()
+            } label: {
+                Text("Cancel")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(AppTheme.border, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
         }
-        .padding(20)
-        .studentCard()
     }
 
     // MARK: - Actions
-
-    private func applyCoupon() {
-        let code = couponInput.trimmingCharacters(in: .whitespaces)
-        guard !code.isEmpty else {
-            couponMessage = "Coupon code enter karo"
-            return
-        }
-        if !coupon100.isEmpty && code == coupon100 {
-            appliedDiscount = 100
-        } else if !coupon50.isEmpty && code == coupon50 {
-            appliedDiscount = 50
-        } else if !coupon20.isEmpty && code == coupon20 {
-            appliedDiscount = 20
-        } else {
-            appliedDiscount = 0
-            couponMessage = "Invalid coupon code"
-            return
-        }
-        couponMessage = "🎟️ Coupon Applied! \(appliedDiscount)% OFF"
-    }
 
     private func payViaUpiApp() {
         let name = itemTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "MrAarifStore"
@@ -336,7 +402,6 @@ struct StudentPaymentSheetView: View {
             showUpiAlert = true
             return
         }
-        // iOS par UPI scheme best-effort hai; na khule to alert + copy option.
         openURL(url) { accepted in
             if !accepted {
                 showUpiAlert = true
@@ -351,7 +416,7 @@ struct StudentPaymentSheetView: View {
             return
         }
         guard let user = auth.currentUser else {
-            submitError = "Payment submit karne ke liye pehle login karo."
+            submitError = "Please login first to submit payment."
             return
         }
         isSubmitting = true
@@ -366,10 +431,10 @@ struct StudentPaymentSheetView: View {
                     utr: utr,
                     isApp: isApp
                 )
-                submitted = true
                 onSubmitted?()
+                dismiss()
             } catch {
-                submitError = "Submit nahi hua: \(error.localizedDescription). Internet check karke dobara try karo."
+                submitError = "Submit failed: \(error.localizedDescription). Please check your internet and try again."
             }
             isSubmitting = false
         }
@@ -381,10 +446,10 @@ struct StudentPaymentSheetView: View {
         Task {
             do {
                 try await onCoupon100Unlock?()
-                unlocked = true
                 onSubmitted?()
+                dismiss()
             } catch {
-                submitError = "Unlock nahi hua: \(error.localizedDescription)"
+                submitError = "Unlock failed: \(error.localizedDescription)"
             }
             isSubmitting = false
         }

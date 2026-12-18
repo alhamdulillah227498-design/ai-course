@@ -1,51 +1,57 @@
 import SwiftUI
+import AVKit
 
-// Home tab (Android StudentScreen HOME, order wahi):
-// headline banner, Daily Quiz banner, Live Workshop banner (ON ho to),
-// Highlights/Stories, Prompt & Posts, Apps, Featured Video, Courses,
-// Software, promotions slider, footline. Header: avatar + greeting,
-// search (unified grouped results), notification bell with unread badge.
+// Home tab (Android StudentHomeTab order): headline banner (admin ON) ->
+// quiz banner -> live banner (live ho to) -> Highlights -> Prompt & Posts
+// -> Apps -> Featured Video (admin ON) -> Courses -> Software -> footline
+// (admin ON). Sections empty ho tab bhi header + empty text dikhta hai
+// (audit §2.5); Promotions home par render nahi hote (§2.2).
 
 struct HomeView: View {
     @EnvironmentObject private var repository: StoreRepository
-    @EnvironmentObject private var auth: AuthManager
+    /// Shell (ContentView) header search query — Home ka apna header/
+    /// search field nahi hai, duplicate hota (integration fix).
+    @Environment(\.studentShellSearch) private var shellSearch: String
 
-    @State private var searchText = ""
-    @State private var searchExpanded = false
     @State private var selectedHighlight: HighlightItem?
     @State private var playingFeaturedVideo = false
+    @State private var featuredInlinePlaying = false
+    @State private var featuredPlayer: AVPlayer?
 
     private var settings: AppSettings { repository.appSettings }
 
-    private var unreadCount: Int {
-        StudentNotificationFilter.unreadCount(
-            repository.notifications, user: auth.currentUser
-        )
-    }
+    /// Search results me dikhne wala query (shell header se).
+    private var searchText: String { shellSearch }
 
     private var isSearching: Bool {
-        searchExpanded && !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+        !shellSearch.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var sortedHighlights: [HighlightItem] {
+        repository.highlights.sorted { $0.timestamp > $1.timestamp }
+    }
+
+    /// Sirf admin-selected featured courses; ids empty = koi course nahi (§2.12).
+    private var homeCourses: [Course] {
+        settings.featuredCourseIds.compactMap { id in
+            repository.courses.first { $0.id == id }
+        }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    headerSection
-                    if searchExpanded {
-                        StudentSearchField(
-                            text: $searchText,
-                            placeholder: "Search apps, courses, highlights..."
-                        )
-                        .padding(.horizontal, 16)
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    // Header (avatar/Hi/theme/search/bell) shell
+                    // ContentView deta hai — yahan duplicate nahi.
                     if isSearching {
                         searchResultsSection
+                            .padding(.top, 16)
                     } else {
                         homeSections
                     }
                 }
-                .padding(.bottom, 28)
+                .padding(.bottom, 100)
             }
             .background(AppTheme.background)
             .navigationBarHidden(true)
@@ -53,489 +59,455 @@ struct HomeView: View {
                 await repository.refresh()
             }
             .sheet(item: $selectedHighlight) { item in
-                StudentHighlightViewer(highlights: repository.highlights,
+                StudentHighlightViewer(highlights: sortedHighlights,
                                        startId: item.id)
             }
             .sheet(isPresented: $playingFeaturedVideo) {
-                StudentVideoPlayerView(title: settings.featuredVideoTitle,
-                                       videoUrl: settings.featuredVideoUrl)
+                StudentVideoPlayerView(
+                    title: settings.featuredVideoTitle.isEmpty
+                        ? "Creator Masterclass: Viral Content & Editing"
+                        : settings.featuredVideoTitle,
+                    videoUrl: settings.featuredVideoUrl
+                )
             }
         }
         .studentTheme()
     }
 
-    // MARK: - Header
-
-    private var headerSection: some View {
-        HStack(spacing: 12) {
-            NavigationLink {
-                ProfileView(pushMode: true)
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(AppTheme.brandGradient)
-                        .frame(width: 42, height: 42)
-                    Text(avatarInitial)
-                        .font(.headline.bold())
-                        .foregroundStyle(.white)
-                }
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Hi, \(auth.currentUser?.name ?? "Guest")")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(1)
-                Text(settings.appName.isEmpty ? "MrAarif Store" : settings.appName)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-            }
-            Spacer()
-            Button {
-                withAnimation {
-                    searchExpanded.toggle()
-                    if !searchExpanded { searchText = "" }
-                }
-            } label: {
-                Image(systemName: searchExpanded ? "xmark" : "magnifyingglass")
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .frame(width: 42, height: 42)
-                    .background(AppTheme.surface)
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                NotificationsView()
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "bell.fill")
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .frame(width: 42, height: 42)
-                        .background(AppTheme.surface)
-                        .clipShape(Circle())
-                    if unreadCount > 0 {
-                        Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(AppTheme.accentCoral)
-                            .clipShape(Capsule())
-                            .offset(x: 4, y: -4)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-    }
-
-    private var avatarInitial: String {
-        let name = auth.currentUser?.name ?? "G"
-        return String(name.prefix(1)).uppercased()
-    }
-
-    // MARK: - Home sections (Android order)
+    // MARK: - Home sections (Android order + per-section top padding §2.6)
 
     @ViewBuilder
     private var homeSections: some View {
-        if settings.showHomepageHeadline && !settings.homepageHeadline.isEmpty {
+        if settings.showHomepageHeadline
+            && (!settings.homepageHeadline.isEmpty
+                || !settings.homepageSubtitle.isEmpty) {
             headlineBanner
         }
         quizBanner
         if repository.liveSession.isLive {
             liveBanner
         }
-        if !repository.promotions.isEmpty {
-            promotionsSection
-        }
-        if !repository.highlights.isEmpty {
-            highlightsSection
-        }
-        if !repository.promptPosts.isEmpty {
-            promptPostsSection
-        }
-        if !repository.regularApps.isEmpty {
-            appsSection
-        }
+        highlightsSection
+            .padding(.top, 16)
+        promptPostsSection
+            .padding(.top, 18)
+        appsSection
+            .padding(.top, 20)
         if settings.showFeaturedVideo && !settings.featuredVideoUrl.isEmpty {
             featuredVideoSection
+                .padding(.top, 22)
         }
-        if !repository.courses.isEmpty {
-            coursesSection
-        }
-        if !repository.softwareApps.isEmpty {
-            softwareSection
-        }
-        if repository.isRefreshing
-            && repository.courses.isEmpty
-            && repository.storeApps.isEmpty {
-            StudentLoadingRow()
-        }
-        if settings.showHomepageFootline && !settings.homepageFootline.isEmpty {
+        coursesSection
+            .padding(.top, 22)
+        softwareSection
+            .padding(.top, 22)
+        if settings.showHomepageFootline
+            && (!settings.homepageFootline.isEmpty
+                || !settings.homepageFootSubtitle.isEmpty) {
             footlineSection
         }
     }
 
+    private func emptyText(_ text: String, size: CGFloat = 13) -> some View {
+        Text(text)
+            .font(.system(size: size))
+            .foregroundStyle(AppTheme.textSecondary)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+    }
+
+    // Audit §2.1: lavender gradient, dark text, radius 20.
     private var headlineBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(settings.homepageHeadline)
-                .font(.title2.bold())
-                .foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 4) {
+            if !settings.homepageHeadline.isEmpty {
+                Text(settings.homepageHeadline)
+                    .font(.system(size: 19, weight: .heavy))
+                    .foregroundStyle(StudentAndroidUI.indigoDarkText)
+            }
             if !settings.homepageSubtitle.isEmpty {
                 Text(settings.homepageSubtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.9))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(hex: 0x6D28D9))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .background(AppTheme.brandGradient)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .background(
+            LinearGradient(
+                colors: [StudentAndroidUI.lavenderBg.opacity(0.7),
+                         Color(hex: 0xF8FAFC)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(StudentAndroidUI.slateBorder, lineWidth: 1)
+        )
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
     }
 
+    // Audit §2.3.
     private var quizBanner: some View {
         NavigationLink {
             CreatorQuizView()
         } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(AppTheme.accentGold)
-                        .frame(width: 56, height: 56)
-                    Image(systemName: "trophy.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text(settings.quizTitle.isEmpty
-                             ? "Become a Creator" : settings.quizTitle)
-                            .font(.headline)
-                            .foregroundStyle(AppTheme.textPrimary)
-                        if !settings.quizBadge.isEmpty {
-                            StudentBadge(text: settings.quizBadge,
-                                         color: AppTheme.accentGold)
-                        }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(
+                                colors: [StudentAndroidUI.violet,
+                                         Color(hex: 0x9333EA)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing))
+                            .frame(width: 46, height: 46)
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 26))
+                            .foregroundStyle(.white)
                     }
-                    Text(settings.quizSubtitle.isEmpty
-                         ? "YouTube & Facebook Mastery" : settings.quizSubtitle)
-                        .font(.caption.bold())
-                        .foregroundStyle(AppTheme.brandPrimary)
-                    Text(settings.quizDescription.isEmpty
-                         ? "Play interactive bilingual creator quizzes, master viral algorithms, and earn points on your profile!"
-                         : settings.quizDescription)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer()
-                Text("Play")
-                    .font(.subheadline.bold())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(settings.quizTitle.isEmpty
+                             ? "Daily Creator Quiz" : settings.quizTitle)
+                            .font(.system(size: 17, weight: .heavy))
+                            .foregroundStyle(StudentAndroidUI.indigoDarkText)
+                            .lineLimit(1)
+                            .multilineTextAlignment(.leading)
+                        Text(settings.quizSubtitle.isEmpty
+                             ? "YouTube & Facebook Mastery" : settings.quizSubtitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(StudentAndroidUI.violet)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("Play")
+                            .font(.system(size: 13, weight: .bold))
+                    }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(AppTheme.brandGradient)
+                    .padding(.vertical, 7)
+                    .background(StudentAndroidUI.violet)
                     .clipShape(Capsule())
+                }
+                Text(settings.quizDescription.isEmpty
+                     ? "Play interactive bilingual creator quizzes, master viral algorithms, and earn points on your profile!"
+                     : settings.quizDescription)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0x475569))
+                    .lineSpacing(6)
+                    .multilineTextAlignment(.leading)
             }
-            .padding(16)
-            .studentCard()
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                LinearGradient(
+                    colors: [StudentAndroidUI.lavenderBg,
+                             Color(hex: 0xF3E8FF), .white],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(StudentAndroidUI.slateBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
     }
 
+    // Audit §2.4: surface card, coral border, price nahi.
     private var liveBanner: some View {
         let live = repository.liveSession
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: 10, height: 10)
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(AppTheme.accentCoral)
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
                 Text("🔴 LIVE WORKSHOP NOW")
-                    .font(.headline.bold())
-                    .foregroundStyle(.white)
-                Spacer()
-                if live.price > 0 {
-                    Text(StudentFormat.price(live.price))
-                        .font(.headline.bold())
-                        .foregroundStyle(.white)
-                }
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text(live.description.isEmpty
+                     ? "Join Live Learning Stream" : live.description)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
             }
-            if !live.description.isEmpty {
-                Text(live.description)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.92))
-            }
+            Spacer()
             if let url = StudentFormat.url(live.link) {
                 Link(destination: url) {
                     Text("Join")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(AppTheme.accentCoral)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 10)
-                        .background(Color.white)
-                        .clipShape(Capsule())
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.accentCoral)
+                        .clipShape(RoundedRectangle(cornerRadius: 10,
+                                                    style: .continuous))
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-        .background(
-            LinearGradient(colors: [AppTheme.accentCoral, Color.red],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        .padding(14)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppTheme.accentCoral, lineWidth: 1.5)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 16)
-    }
-
-    private var promotionsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(title: "Promotions")
-                .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(repository.promotions) { promotion in
-                        promotionCard(promotion)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func promotionCard(_ promotion: Promotion) -> some View {
-        let image = StudentRemoteImage(urlString: promotion.img,
-                                       systemFallback: "megaphone.fill")
-            .frame(width: 300, height: 150)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        if let url = StudentFormat.url(promotion.link) {
-            Link(destination: url) { image }
-        } else {
-            image
-        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
     }
 
     private var highlightsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(
-                title: "Highlights & Stories",
+        VStack(alignment: .leading, spacing: 10) {
+            StudentAndroidSectionHeader(
+                title: "Highlights",
+                badgeText: "Stories",
+                badgeBg: Color(hex: 0xFCE7F3),
+                badgeFg: Color(hex: 0xDB2777),
                 allDestination: AnyView(StudentAllHighlightsView())
             )
-            .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(repository.highlights) { item in
-                        Button {
-                            selectedHighlight = item
-                        } label: {
-                            VStack(spacing: 6) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    StudentRemoteImage(
-                                        urlString: item.thumbnailUrl.isEmpty
-                                            ? item.mediaUrl : item.thumbnailUrl,
-                                        systemFallback: "sparkles"
-                                    )
-                                    .frame(width: 76, height: 76)
-                                    .clipShape(Circle())
-                                    .overlay(
-                                        Circle().stroke(AppTheme.brandGradient,
-                                                        lineWidth: 2.5)
-                                    )
-                                    if item.isVideo {
-                                        Image(systemName: "play.circle.fill")
-                                            .foregroundStyle(.white)
-                                            .background(Circle().fill(AppTheme.brandPrimary))
-                                    }
-                                }
-                                Text(item.title.isEmpty ? "Story" : item.title)
-                                    .font(.caption2)
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .lineLimit(1)
-                                    .frame(width: 80)
-                                Text("\(StudentFormat.compactCount(item.viewsCount)) views")
-                                    .font(.caption2)
-                                    .foregroundStyle(AppTheme.textMuted)
+            .padding(.horizontal, 18)
+            if sortedHighlights.isEmpty {
+                emptyText("No highlights added yet.", size: 12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(sortedHighlights) { item in
+                            Button {
+                                selectedHighlight = item
+                            } label: {
+                                StudentAndroidHighlightCard(item: item)
                             }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
 
     private var promptPostsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(
+        VStack(alignment: .leading, spacing: 10) {
+            StudentAndroidSectionHeader(
                 title: "Prompt & Posts",
+                badgeText: "AI Prompts",
+                badgeBg: Color(hex: 0xDCFCE7),
+                badgeFg: Color(hex: 0x15803D),
                 allDestination: AnyView(StudentPromptPostsListView())
             )
-            .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(repository.promptPosts) { post in
+            .padding(.horizontal, 18)
+            if repository.promptPosts.isEmpty {
+                emptyText("No posts available right now.")
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(Array(repository.promptPosts.prefix(2))) { post in
                         NavigationLink {
                             StudentPromptPostDetailView(post: post)
                         } label: {
-                            StudentPromptPostCard(post: post)
-                                .frame(width: 290)
+                            StudentAndroidPromptRow(post: post)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
             }
         }
     }
 
     private var appsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(
+        VStack(alignment: .leading, spacing: 10) {
+            StudentAndroidSectionHeader(
                 title: "Apps",
                 allDestination: AnyView(StudentAppsListView(isSoftware: false))
             )
-            .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(repository.regularApps) { app in
-                        NavigationLink {
-                            StudentAppDetailView(app: app)
-                        } label: {
-                            StudentAppCard(app: app, width: 165)
+            .padding(.horizontal, 18)
+            if repository.storeApps.isEmpty {
+                emptyText("No apps available right now.")
+            } else {
+                // Pehle 8 apps, software filter nahi (audit §2.9).
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(Array(repository.storeApps.prefix(8))) { app in
+                            NavigationLink {
+                                StudentAppDetailView(app: app)
+                            } label: {
+                                StudentAndroidAppCard(app: app, compact: true,
+                                                      width: 155)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
 
+    // Audit §2.11: Admin Pick badge, 180 thumb, coral play, inline play.
     private var featuredVideoSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(title: "Featured Video")
-                .padding(.horizontal, 16)
-            Button {
-                playingFeaturedVideo = true
-            } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    ZStack {
-                        StudentRemoteImage(urlString: settings.featuredVideoThumbnail,
-                                           systemFallback: "play.rectangle.fill")
-                            .frame(height: 190)
-                            .frame(maxWidth: .infinity)
-                            .clipped()
-                        Circle()
-                            .fill(AppTheme.brandPrimary.opacity(0.92))
-                            .frame(width: 58, height: 58)
-                        Image(systemName: "play.fill")
-                            .font(.title2)
-                            .foregroundStyle(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(settings.featuredVideoTitle)
-                            .font(.headline)
-                            .foregroundStyle(AppTheme.textPrimary)
-                            .multilineTextAlignment(.leading)
-                        if !settings.featuredVideoDesc.isEmpty {
-                            Text(settings.featuredVideoDesc)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 10) {
+            StudentAndroidSectionHeader(
+                title: "Featured Video",
+                badgeText: "Admin Pick",
+                badgeBg: StudentAndroidUI.lavenderBg,
+                badgeFg: AppTheme.brandPrimary,
+                badgeFontSize: 11
+            )
+            .padding(.horizontal, 18)
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    Color(hex: 0x0F172A)
+                    if featuredInlinePlaying,
+                       StudentFormat.isDirectVideo(settings.featuredVideoUrl) {
+                        VideoPlayer(player: featuredPlayer)
+                    } else {
+                        StudentRemoteImage(
+                            urlString: settings.featuredVideoThumbnail,
+                            systemFallback: "play.rectangle.fill"
+                        )
+                        Button {
+                            startFeaturedVideo()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(AppTheme.accentCoral)
+                                    .frame(width: 56, height: 56)
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 32))
+                                    .foregroundStyle(.white)
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .studentCard()
+                .frame(height: 180)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(settings.featuredVideoTitle.isEmpty
+                         ? "Creator Masterclass: Viral Content & Editing"
+                         : settings.featuredVideoTitle)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    Text(settings.featuredVideoDesc.isEmpty
+                         ? "Official featured video added by admin • Tap to watch now"
+                         : settings.featuredVideoDesc)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
+            .background(AppTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: .black.opacity(0.08), radius: 8, x: 0, y: 2)
+            .padding(.horizontal, 18)
+        }
+        .onDisappear {
+            featuredPlayer?.pause()
+        }
+    }
+
+    private func startFeaturedVideo() {
+        if StudentFormat.isDirectVideo(settings.featuredVideoUrl),
+           let url = StudentFormat.url(settings.featuredVideoUrl) {
+            if featuredPlayer == nil {
+                featuredPlayer = AVPlayer(url: url)
+            }
+            featuredInlinePlaying = true
+            featuredPlayer?.play()
+        } else {
+            playingFeaturedVideo = true
         }
     }
 
     private var coursesSection: some View {
-        let featured = Array(repository.featuredCourses.prefix(
-            settings.featuredCourseIds.isEmpty ? 4 : 2
-        ))
-        return VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(
+        VStack(alignment: .leading, spacing: 10) {
+            StudentAndroidSectionHeader(
                 title: "Courses",
                 allDestination: AnyView(StudentCoursesListView())
             )
-            .padding(.horizontal, 16)
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 12),
-                          GridItem(.flexible(), spacing: 12)],
-                spacing: 12
-            ) {
-                ForEach(featured) { course in
-                    NavigationLink {
-                        StudentCourseDetailView(course: course)
-                    } label: {
-                        StudentCourseCard(course: course)
+            .padding(.horizontal, 18)
+            if homeCourses.isEmpty {
+                emptyText("No courses available right now.")
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(homeCourses) { course in
+                        StudentAndroidCourseCard(course: course)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 16)
         }
     }
 
     private var softwareSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudentSectionHeader(
+        VStack(alignment: .leading, spacing: 10) {
+            StudentAndroidSectionHeader(
                 title: "Software",
+                badgeText: "PC Tools",
+                badgeBg: Color(hex: 0xE0F2FE),
+                badgeFg: Color(hex: 0x0284C7),
                 allDestination: AnyView(StudentAppsListView(isSoftware: true))
             )
-            .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(repository.softwareApps) { app in
-                        NavigationLink {
-                            StudentAppDetailView(app: app)
-                        } label: {
-                            StudentAppCard(app: app, width: 165)
+            .padding(.horizontal, 18)
+            if repository.softwareApps.isEmpty {
+                emptyText("No software available right now.")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(repository.softwareApps) { app in
+                            NavigationLink {
+                                StudentAppDetailView(app: app)
+                            } label: {
+                                StudentAndroidAppCard(app: app, compact: true,
+                                                      width: 155)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
 
+    // Audit §2.14.
     private var footlineSection: some View {
-        VStack(spacing: 6) {
-            Text(settings.homepageFootline)
-                .font(.headline.bold())
-                .foregroundStyle(AppTheme.textPrimary)
-                .multilineTextAlignment(.center)
+        VStack(spacing: 5) {
+            Divider()
+            if !settings.homepageFootline.isEmpty {
+                Text(settings.homepageFootline)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 26)
+            }
             if !settings.homepageFootSubtitle.isEmpty {
                 Text(settings.homepageFootSubtitle)
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(AppTheme.textSecondary)
                     .multilineTextAlignment(.center)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 24)
-        .padding(.top, 8)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
     }
 
-    // MARK: - Unified search (Android grouped results with counts)
+    // MARK: - Unified search (audit §3.1-§3.7)
 
     private var query: String {
         searchText.trimmingCharacters(in: .whitespaces).lowercased()
@@ -579,211 +551,319 @@ struct HomeView: View {
     private var searchResultsSection: some View {
         let total = matchedCourses.count + matchedEpisodes.count
             + matchedApps.count + matchedPosts.count + matchedHighlights.count
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Results for '\(searchText)'")
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-                .padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Results for '\(searchText)'")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Text("\(total) Found")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            .padding(.horizontal, 18)
 
             if total == 0 {
-                StudentEmptyState(
-                    systemImage: "magnifyingglass",
-                    title: "No results matched '\(searchText)'",
-                    detail: "Type to search apps, courses, stories & highlights"
-                )
+                Text("No results matched '\(searchText)'")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+                    .padding(.vertical, 24)
             }
 
             if !matchedCourses.isEmpty {
-                searchGroup(title: "🎓 Courses (\(matchedCourses.count))") {
+                searchGroupTitle("🎓 Courses (\(matchedCourses.count))")
+                VStack(spacing: 12) {
                     ForEach(matchedCourses) { course in
-                        NavigationLink {
-                            StudentCourseDetailView(course: course)
-                        } label: {
-                            StudentCourseCard(course: course)
-                        }
-                        .buttonStyle(.plain)
+                        StudentAndroidCourseCard(course: course)
                     }
                 }
+                .padding(.horizontal, 18)
             }
+
             if !matchedEpisodes.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("🎬 Course Episodes (\(matchedEpisodes.count))")
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
+                searchGroupTitle("🎬 Course Episodes (\(matchedEpisodes.count))")
+                VStack(spacing: 12) {
                     ForEach(Array(matchedEpisodes.prefix(20)),
                             id: \.episode.id) { match in
                         NavigationLink {
                             StudentCourseDetailView(course: match.course)
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "play.circle.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(AppTheme.brandPrimary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Ep. \(match.episode.episodeNumber): \(match.episode.title)")
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(AppTheme.textPrimary)
-                                        .multilineTextAlignment(.leading)
-                                    Text(match.course.title)
-                                        .font(.caption)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                }
-                                Spacer()
-                                Text("Watch Now")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(AppTheme.brandPrimary)
-                            }
-                            .padding(12)
-                            .studentCard(cornerRadius: 16)
+                            episodeResultRow(match)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
             }
+
             if !matchedApps.isEmpty {
-                searchGroup(title: "📱 Apps & Software (\(matchedApps.count))") {
+                searchGroupTitle("📱 Apps & Software (\(matchedApps.count))")
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 14),
+                              GridItem(.flexible(), spacing: 14)],
+                    spacing: 14
+                ) {
                     ForEach(matchedApps) { app in
                         NavigationLink {
                             StudentAppDetailView(app: app)
                         } label: {
-                            StudentAppCard(app: app)
+                            StudentAndroidAppCard(app: app)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 18)
             }
+
             if !matchedPosts.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("📝 Prompts & Posts (\(matchedPosts.count))")
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
+                searchGroupTitle("📝 Prompts & Posts (\(matchedPosts.count))")
+                VStack(spacing: 10) {
                     ForEach(matchedPosts) { post in
                         NavigationLink {
                             StudentPromptPostDetailView(post: post)
                         } label: {
-                            StudentPromptPostCard(post: post)
+                            StudentAndroidPromptRow(post: post,
+                                                    searchVariant: true)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
             }
+
             if !matchedHighlights.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("✨ Highlights (\(matchedHighlights.count))")
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
+                searchGroupTitle("✨ Highlights & Stories (\(matchedHighlights.count))")
+                VStack(spacing: 10) {
                     ForEach(matchedHighlights) { item in
                         Button {
                             selectedHighlight = item
                         } label: {
-                            HStack(spacing: 12) {
-                                StudentRemoteImage(
-                                    urlString: item.thumbnailUrl.isEmpty
-                                        ? item.mediaUrl : item.thumbnailUrl,
-                                    systemFallback: "sparkles"
-                                )
-                                .frame(width: 52, height: 52)
-                                .clipShape(RoundedRectangle(cornerRadius: 12,
-                                                            style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title.isEmpty ? "Story" : item.title)
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(AppTheme.textPrimary)
-                                    Text("Story / Highlight • \(item.viewsCount) views • \(item.likesCount) likes")
-                                        .font(.caption)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                }
-                                Spacer()
-                            }
-                            .padding(12)
-                            .studentCard(cornerRadius: 16)
+                            highlightResultRow(item)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
             }
         }
     }
 
-    private func searchGroup<Content: View>(
-        title: String,
-        @ViewBuilder content: () -> Content
+    private func searchGroupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(AppTheme.textPrimary)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+    }
+
+    // Audit §3.5.
+    private func episodeResultRow(
+        _ match: (course: Course, episode: CourseEpisode)
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(AppTheme.textPrimary)
-                .padding(.horizontal, 16)
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 12),
-                          GridItem(.flexible(), spacing: 12)],
-                spacing: 12
-            ) {
-                content()
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(StudentAndroidUI.lavenderBg)
+                    .frame(width: 44, height: 44)
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(AppTheme.brandPrimary)
             }
-            .padding(.horizontal, 16)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(match.episode.title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .multilineTextAlignment(.leading)
+                HStack(spacing: 5) {
+                    Text(match.course.title)
+                        .font(.system(size: 10))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(hex: 0xF1F5F9))
+                        .clipShape(RoundedRectangle(cornerRadius: 4,
+                                                    style: .continuous))
+                    if !match.episode.duration.isEmpty {
+                        Text("• \(match.episode.duration)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+            }
+            Spacer()
+            Text("Watch Now")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(StudentAndroidUI.violet)
+                .clipShape(RoundedRectangle(cornerRadius: 12,
+                                            style: .continuous))
         }
+        .padding(12)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(StudentAndroidUI.slateBorder, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
+
+    // Audit §3.7.
+    private func highlightResultRow(_ item: HighlightItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(StudentAndroidUI.lavenderBg)
+                    .frame(width: 44, height: 44)
+                Image(systemName: item.isVideo ? "play.fill" : "camera.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(AppTheme.brandPrimary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title.isEmpty ? "Creator Highlight" : item.title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .multilineTextAlignment(.leading)
+                Text("\(item.isVideo ? "Video" : "Photo") Highlight • \(item.viewsCount) views")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(StudentAndroidUI.slateMuted)
+        }
+        .padding(12)
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(StudentAndroidUI.slateBorder, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
     }
 }
 
-// MARK: - All highlights grid ("All" destination)
+// MARK: - All Highlights (audit §3.8: filter chips + 2-col portrait grid)
 
 struct StudentAllHighlightsView: View {
     @EnvironmentObject private var repository: StoreRepository
+    @Environment(\.dismiss) private var dismiss
     @State private var selectedHighlight: HighlightItem?
+    @State private var filter = "⚡ Latest"
+
+    private var filteredHighlights: [HighlightItem] {
+        switch filter {
+        case "🔥 Most Views":
+            return repository.highlights.sorted { $0.viewsCount > $1.viewsCount }
+        case "⏳ Oldest":
+            return repository.highlights.sorted { $0.timestamp < $1.timestamp }
+        default:
+            return repository.highlights.sorted { $0.timestamp > $1.timestamp }
+        }
+    }
 
     var body: some View {
         ScrollView {
-            if repository.highlights.isEmpty {
-                StudentEmptyState(systemImage: "sparkles",
-                                  title: "Abhi koi highlight nahi hai")
-            } else {
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 12),
-                              GridItem(.flexible(), spacing: 12),
-                              GridItem(.flexible(), spacing: 12)],
-                    spacing: 12
-                ) {
-                    ForEach(repository.highlights) { item in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Highlights & Stories")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("\(repository.highlights.count) Updates available")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+
+                HStack(spacing: 8) {
+                    ForEach(["⚡ Latest", "🔥 Most Views", "⏳ Oldest"],
+                            id: \.self) { name in
+                        let isSelected = filter == name
                         Button {
-                            selectedHighlight = item
+                            filter = name
                         } label: {
-                            VStack(spacing: 6) {
-                                StudentRemoteImage(
-                                    urlString: item.thumbnailUrl.isEmpty
-                                        ? item.mediaUrl : item.thumbnailUrl,
-                                    systemFallback: "sparkles"
+                            Text(name)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(isSelected
+                                                 ? .white : AppTheme.textPrimary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(isSelected
+                                            ? StudentAndroidUI.violet
+                                            : Color(light: 0xFFFFFF,
+                                                    dark: 0x1E2238).opacity(0.85))
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule().stroke(
+                                        AppTheme.brandPrimary.opacity(0.15),
+                                        lineWidth: 1)
                                 )
-                                .frame(height: 110)
-                                .frame(maxWidth: .infinity)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 16,
-                                                            style: .continuous))
-                                Text(item.title.isEmpty ? "Story" : item.title)
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .lineLimit(1)
-                                Text("\(StudentFormat.compactCount(item.viewsCount)) views • \(StudentFormat.compactCount(item.likesCount)) likes")
-                                    .font(.caption2)
-                                    .foregroundStyle(AppTheme.textMuted)
-                            }
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 14)
+
+                if filteredHighlights.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 56))
+                            .foregroundStyle(Color(hex: 0xCBD5E1))
+                        Text("No highlights found")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                } else {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 12),
+                                  GridItem(.flexible(), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        ForEach(filteredHighlights) { item in
+                            Button {
+                                selectedHighlight = item
+                            } label: {
+                                StudentAndroidHighlightCard(
+                                    item: item, width: nil, height: 230,
+                                    cornerRadius: 16, allStyle: true
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(14)
+                }
             }
+            .padding(.top, 8)
+            .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        .navigationTitle("Highlights & Stories")
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await repository.refresh()
         }
         .sheet(item: $selectedHighlight) { item in
-            StudentHighlightViewer(highlights: repository.highlights,
+            StudentHighlightViewer(highlights: filteredHighlights,
                                    startId: item.id)
         }
     }

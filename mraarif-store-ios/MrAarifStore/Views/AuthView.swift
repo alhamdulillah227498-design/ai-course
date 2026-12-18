@@ -1,12 +1,11 @@
 import SwiftUI
 import UIKit
 
-// Android AuthScreen ka SwiftUI version: gradient logo box, "Login to
-// Continue", Full Name (Optional) / Email / Password (show-hide),
-// Continue / Login button, OR divider, Google button.
-// Login/SignUp ek hi screen par toggle se (Android unified flow) —
-// galat password par auto-signup nahi hota taaki account bypass na bane.
-// embedded=true: Me tab ke andar (guest), warna sheet with close button.
+// Android AuthScreen (audit §9): back arrow, gradient logo box 76,
+// "Login to Continue" 28 ExtraBold, form card r22 p24 floating-label
+// fields, ek hi "Continue / Login" button (unified flow — naam bhara ho
+// to account create, warna login), OR divider, Google button.
+// embedded=true: Me tab ke andar (guest), warna sheet.
 
 struct AuthView: View {
     var embedded: Bool = false
@@ -14,14 +13,12 @@ struct AuthView: View {
     @EnvironmentObject private var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var isSignUp = false
     @State private var nameInput = ""
     @State private var emailInput = ""
     @State private var passwordInput = ""
     @State private var passwordVisible = false
     @State private var isSubmitting = false
     @State private var localError: String?
-    @State private var infoMessage: String?
     @State private var showGooglePrompt = false
     @State private var googleEmailInput = ""
 
@@ -31,11 +28,7 @@ struct AuthView: View {
         } else {
             NavigationStack {
                 content
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Band karo") { dismiss() }
-                        }
-                    }
+                    .navigationBarHidden(true)
             }
             .studentTheme()
         }
@@ -44,15 +37,30 @@ struct AuthView: View {
     private var content: some View {
         ScrollView {
             VStack(spacing: 16) {
+                if !embedded {
+                    HStack {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "arrow.left")
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .frame(width: 42, height: 42)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                }
                 logoSection
                 formCard
                 Text("Protected by Role-Based Access Control")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(AppTheme.textSecondary)
                     .padding(.top, 8)
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 24)
+            .padding(.top, 4)
+            .padding(.bottom, 22)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
@@ -64,7 +72,7 @@ struct AuthView: View {
             Button("Continue") { googleSignIn() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("iPhone par Google account picker ke liye Google Sign-In SDK chahiye (phase-2). Abhi apna Google email daal kar continue karo.")
+            Text("Enter your Google email to continue.")
         }
         .onChange(of: auth.currentUser) { user in
             if user != nil && !embedded {
@@ -74,29 +82,33 @@ struct AuthView: View {
     }
 
     private var logoSection: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(AppTheme.brandGradient)
+                    .fill(LinearGradient(
+                        colors: [AppTheme.brandPurple, AppTheme.brandPrimary],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 76, height: 76)
                 Image(systemName: "graduationcap.fill")
-                    .font(.system(size: 38))
+                    .font(.system(size: 40))
                     .foregroundStyle(.white)
             }
-            Text("Login to Continue")
-                .font(.system(size: 28, weight: .heavy))
-                .foregroundStyle(AppTheme.textPrimary)
-            Text("Enter your details to log in or create an account")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.textSecondary)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 6) {
+                Text("Login to Continue")
+                    .font(.system(size: 28, weight: .heavy))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text("Enter your details to log in or create an account")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
         }
     }
 
     private var formCard: some View {
         VStack(spacing: 14) {
             authField(
-                label: isSignUp ? "Full Name" : "Full Name (Optional)",
+                label: "Full Name (Optional)",
                 placeholder: "Enter your full name",
                 text: $nameInput,
                 systemImage: "person.fill"
@@ -112,23 +124,35 @@ struct AuthView: View {
 
             if let error = localError ?? auth.errorMessage {
                 Text(error)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(AppTheme.accentCoral)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(hex: 0xDC2626))
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let infoMessage {
-                Text(infoMessage)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(AppTheme.accentSuccess)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
             }
 
-            StudentPrimaryButton(
-                title: isSignUp ? "Create Account / Sign Up" : "Continue / Login",
-                isLoading: isSubmitting || auth.isLoading
-            ) {
+            Button {
                 submit()
+            } label: {
+                HStack(spacing: 8) {
+                    if isSubmitting || auth.isLoading {
+                        ProgressView()
+                            .tint(.white)
+                            .frame(width: 22, height: 22)
+                    }
+                    Text("Continue / Login")
+                        .font(.system(size: 16, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(LinearGradient(
+                    colors: [AppTheme.brandPurple, AppTheme.brandPrimary],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .clipShape(RoundedRectangle(cornerRadius: 14,
+                                            style: .continuous))
             }
+            .buttonStyle(.plain)
+            .disabled(isSubmitting || auth.isLoading)
             .padding(.top, 6)
 
             orDivider
@@ -139,45 +163,38 @@ struct AuthView: View {
             } label: {
                 HStack(spacing: 12) {
                     Text("G")
-                        .font(.headline.bold())
-                        .foregroundStyle(AppTheme.brandPrimary)
-                    Text(isSignUp ? "Sign up to Google" : "Login to Google")
-                        .font(.subheadline.bold())
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(LinearGradient(
+                            colors: [Color(hex: 0x4285F4),
+                                     Color(hex: 0xEA4335),
+                                     Color(hex: 0xFBBC05),
+                                     Color(hex: 0x34A853)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing))
+                    Text("Login to Google")
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(AppTheme.textPrimary)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .background(AppTheme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color(light: 0xFFFFFF, dark: 0x1E1E34))
+                .clipShape(RoundedRectangle(cornerRadius: 14,
+                                            style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AppTheme.border, lineWidth: 1.2)
+                        .stroke(Color(light: 0xCBD5E1, dark: 0x4B5563),
+                                lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
-
-            HStack(spacing: 4) {
-                Text(isSignUp ? "Already have an account?" : "New here?")
-                    .font(.footnote)
-                    .foregroundStyle(AppTheme.textSecondary)
-                Button(isSignUp ? "Login" : "Create account") {
-                    isSignUp.toggle()
-                    localError = nil
-                    infoMessage = nil
-                }
-                .font(.footnote.bold())
-                .foregroundStyle(AppTheme.brandPrimary)
-            }
-            .padding(.top, 2)
-
-            Button("Resend verification email") {
-                resendVerification()
-            }
-            .font(.footnote.bold())
-            .foregroundStyle(AppTheme.brandPrimary)
         }
         .padding(24)
-        .studentCard()
+        .background(AppTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
     }
 
     private var orDivider: some View {
@@ -186,13 +203,42 @@ struct AuthView: View {
                 .fill(AppTheme.border)
                 .frame(height: 1)
             Text("OR")
-                .font(.caption.bold())
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(AppTheme.textSecondary)
+                .padding(.horizontal, 12)
             Rectangle()
                 .fill(AppTheme.border)
                 .frame(height: 1)
         }
-        .padding(.vertical, 4)
+        .padding(.top, 8)
+    }
+
+    // Floating-label outlined field (audit §9.3).
+    private func fieldShell<Content: View>(
+        label: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 10) {
+                content()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 15)
+            .background(Color(light: 0xF9FAFB, dark: 0x1E1E34))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color(light: 0xD1D5DB, dark: 0x33334D),
+                            lineWidth: 1)
+            )
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+                .padding(.horizontal, 5)
+                .background(Color(light: 0xF9FAFB, dark: 0x1E1E34))
+                .offset(x: 14, y: -7)
+        }
+        .padding(.top, 7)
     }
 
     private func authField(label: String,
@@ -200,72 +246,47 @@ struct AuthView: View {
                            text: Binding<String>,
                            systemImage: String,
                            keyboard: UIKeyboardType = .default) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.textSecondary)
-            HStack(spacing: 10) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(AppTheme.brandPrimary)
-                TextField(placeholder, text: text)
-                    .keyboardType(keyboard)
-                    .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
-                    .autocorrectionDisabled(keyboard == .emailAddress)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 13)
-            .background(AppTheme.surfaceVariant.opacity(0.6))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(AppTheme.border, lineWidth: 1)
-            )
+        fieldShell(label: label) {
+            Image(systemName: systemImage)
+                .foregroundStyle(AppTheme.brandPrimary)
+            TextField(placeholder, text: text)
+                .font(.system(size: 14))
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
+                .autocorrectionDisabled(keyboard == .emailAddress)
         }
     }
 
     private var passwordField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Password")
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.textSecondary)
-            HStack(spacing: 10) {
-                Image(systemName: "lock.fill")
-                    .foregroundStyle(AppTheme.brandPrimary)
-                Group {
-                    if passwordVisible {
-                        TextField("••••••••", text: $passwordInput)
-                    } else {
-                        SecureField("••••••••", text: $passwordInput)
-                    }
+        fieldShell(label: "Password") {
+            Image(systemName: "lock.fill")
+                .foregroundStyle(AppTheme.brandPrimary)
+            Group {
+                if passwordVisible {
+                    TextField("••••••••", text: $passwordInput)
+                } else {
+                    SecureField("••••••••", text: $passwordInput)
                 }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                Button {
-                    passwordVisible.toggle()
-                } label: {
-                    Image(systemName: passwordVisible ? "eye.slash.fill" : "eye.fill")
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 13)
-            .background(AppTheme.surfaceVariant.opacity(0.6))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(AppTheme.border, lineWidth: 1)
-            )
+            .font(.system(size: 14))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            Button {
+                passwordVisible.toggle()
+            } label: {
+                Image(systemName: passwordVisible ? "eye.slash.fill" : "eye.fill")
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            .buttonStyle(.plain)
         }
     }
 
-    // MARK: - Actions (Android validation messages)
+    // MARK: - Actions
 
     private func submit() {
         let email = emailInput.trimmingCharacters(in: .whitespaces).lowercased()
         let name = nameInput.trimmingCharacters(in: .whitespaces)
         localError = nil
-        infoMessage = nil
 
         guard isValidEmail(email) else {
             localError = "Invalid email address"
@@ -275,20 +296,16 @@ struct AuthView: View {
             localError = "Password must be at least 6 characters"
             return
         }
-        if isSignUp && name.isEmpty {
-            localError = "All fields are required"
-            return
-        }
 
         isSubmitting = true
         Task {
             do {
-                if isSignUp {
-                    _ = try await auth.signUp(name: name,
-                                              email: email,
+                if name.isEmpty {
+                    _ = try await auth.signIn(email: email,
                                               password: passwordInput)
                 } else {
-                    _ = try await auth.signIn(email: email,
+                    _ = try await auth.signUp(name: name,
+                                              email: email,
                                               password: passwordInput)
                 }
                 if !embedded {
@@ -318,25 +335,6 @@ struct AuthView: View {
                 if !embedded {
                     dismiss()
                 }
-            } catch {
-                localError = error.localizedDescription
-            }
-            isSubmitting = false
-        }
-    }
-
-    private func resendVerification() {
-        let email = emailInput.trimmingCharacters(in: .whitespaces).lowercased()
-        guard isValidEmail(email) else {
-            localError = "Please enter your email address"
-            return
-        }
-        isSubmitting = true
-        localError = nil
-        infoMessage = nil
-        Task {
-            do {
-                infoMessage = try await auth.resendVerificationEmail(email: email)
             } catch {
                 localError = error.localizedDescription
             }

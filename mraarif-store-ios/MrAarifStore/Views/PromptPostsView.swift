@@ -29,7 +29,7 @@ import UIKit
 // peeche header state nahi badalti.
 
 /// Tab root ke appearance callbacks sunne wala khaali controller.
-private final class StudentTabRootObserverViewController: UIViewController {
+final class StudentTabRootObserverViewController: UIViewController {
     /// true = root kisi pushed/presented screen se covered hai.
     var onCoveredChanged: ((Bool) -> Void)?
 

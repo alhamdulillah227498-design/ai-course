@@ -364,8 +364,23 @@ struct ContentView: View {
     }
 
     private func switchTab(_ tab: StudentTab) {
-        guard tab != selectedTab else { return }
         KeyboardDismisser.dismiss()
+        // Footer se jo section select karo, woh apni root list se
+        // khule — detail me ghusa na rahe. Wahi tab dobara dabao
+        // to bhi pop-to-root (animated, back jaisa dikhe); dusre
+        // tab par jaao to uska stack bina animation root par aa
+        // jaye taaki purani detail jhalak na mare. Pop asal me
+        // tab root observer karta hai (PromptPostsView.swift),
+        // isliye root ka category/scroll state bacha rehta hai.
+        NotificationCenter.default.post(
+            name: .studentTabPopToRoot,
+            object: nil,
+            userInfo: [
+                "tab": tab.rawValue,
+                "animated": tab == selectedTab
+            ]
+        )
+        guard tab != selectedTab else { return }
         // Liquid spring: dock pill morph + label + content crossfade
         // sab ek hi animation me chalte hain.
         withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) {

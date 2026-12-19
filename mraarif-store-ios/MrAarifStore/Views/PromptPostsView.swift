@@ -28,6 +28,17 @@ import UIKit
 // (page sheet) presenter ko disappear nahi karti, isliye sheet ke
 // peeche header state nahi badalti.
 
+extension Notification.Name {
+    /// Footer dock se tab select hone par shell ye bhejta hai —
+    /// us tab ka stack root par pop ho jata hai (detail me ghusa
+    /// na rahe). userInfo: "tab" = StudentTab.rawValue,
+    /// "animated" = Bool (wahi tab dobara select ho to pop
+    /// dikhai de, dusre tab par jaate waqt bina animation root
+    /// saaf dikhe).
+    static let studentTabPopToRoot =
+        Notification.Name("studentTabPopToRoot")
+}
+
 /// Tab root ke appearance callbacks sunne wala khaali controller.
 final class StudentTabRootObserverViewController: UIViewController {
     /// true = root kisi pushed/presented screen se covered hai.
@@ -69,6 +80,8 @@ struct StudentSwipeBackEnabler: UIViewControllerRepresentable {
     ) {
         // Latest tab + callback bandho (closure har render par naya
         // banta hai, kaam wahi hai).
+        context.coordinator.tab = shellTab
+        context.coordinator.rootController = controller
         if let shellTab {
             let report = rootCoveredChanged
             controller.onCoveredChanged = { covered in
@@ -105,6 +118,39 @@ struct StudentSwipeBackEnabler: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var navigationController: UINavigationController?
+        weak var rootController: UIViewController?
+        var tab: StudentTab?
+        private var popObserver: NSObjectProtocol?
+
+        override init() {
+            super.init()
+            // Footer se tab select = us tab ki root list par wapas
+            // (pop-to-root). Root view zinda rehta hai, isliye
+            // category/scroll state nahi udta; detail ke
+            // onDisappear se playing episode PiP me chala jata
+            // hai, PiP pehle se chal raha ho to woh bhi nahi marta
+            // (session EpisodePiPManager retain karta hai).
+            popObserver = NotificationCenter.default.addObserver(
+                forName: .studentTabPopToRoot,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self, let tab = self.tab,
+                      note.userInfo?["tab"] as? String == tab.rawValue
+                else { return }
+                let animated =
+                    note.userInfo?["animated"] as? Bool ?? false
+                let navigation = self.rootController?
+                    .navigationController ?? self.navigationController
+                navigation?.popToRootViewController(animated: animated)
+            }
+        }
+
+        deinit {
+            if let popObserver {
+                NotificationCenter.default.removeObserver(popObserver)
+            }
+        }
 
         func gestureRecognizerShouldBegin(
             _ gestureRecognizer: UIGestureRecognizer

@@ -11,42 +11,62 @@ struct StudentHighlightViewer: View {
     let startId: String
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selection: String
+    @State private var currentIndex: Int
+    @State private var dragOffset: CGFloat = 0
 
     init(highlights: [HighlightItem], startId: String) {
         self.highlights = highlights
         self.startId = startId
-        // Pehle selection onAppear me set hota tha — pehli highlight
-        // ek pal dikh kar jump hoti thi. Ab seedha tapped wali khulti hai.
-        _selection = State(initialValue: startId)
+        _currentIndex = State(
+            initialValue: highlights.firstIndex { $0.id == startId } ?? 0)
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // Size GeometryReader se (UIScreen.main.bounds nahi):
-            // fullScreenCover ke asal size ke hisaab se page banta hai,
-            // photo offset/kata nahi lagta.
+            // Rotated TabView hack hata diya: usi se media fit bigadta
+            // tha aur title left me ghusa/kata lagta tha. Ab seedha
+            // vertical drag paging hai (Android VerticalPager jaisa),
+            // har page ko screen ka exact size milta hai.
             GeometryReader { geo in
-                TabView(selection: $selection) {
-                    ForEach(highlights) { item in
-                        StudentHighlightPage(item: item)
-                            .tag(item.id)
-                            .rotationEffect(.degrees(-90))
-                            .frame(width: geo.size.height,
-                                   height: geo.size.width)
+                ZStack {
+                    Color.black
+                    ForEach(Array(highlights.enumerated()), id: \.element.id) { index, item in
+                        if abs(index - currentIndex) <= 1 {
+                            StudentHighlightPage(
+                                item: item,
+                                isActive: index == currentIndex)
+                                .frame(width: geo.size.width,
+                                       height: geo.size.height)
+                                .offset(y: CGFloat(index - currentIndex)
+                                        * geo.size.height + dragOffset)
+                        }
                     }
                 }
-                .frame(width: geo.size.height, height: geo.size.width)
-                .rotationEffect(.degrees(90), anchor: .topLeading)
-                .offset(x: geo.size.width)
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .background(Color.black)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 24)
+                        .onChanged { value in
+                            dragOffset = value.translation.height
+                        }
+                        .onEnded { value in
+                            let threshold: CGFloat = 70
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                if value.translation.height < -threshold,
+                                   currentIndex < highlights.count - 1 {
+                                    currentIndex += 1
+                                } else if value.translation.height > threshold,
+                                          currentIndex > 0 {
+                                    currentIndex -= 1
+                                }
+                                dragOffset = 0
+                            }
+                        }
+                )
             }
             .ignoresSafeArea()
 
-            // Close button safe area ke andar rehta hai (pehle pura
-            // ZStack ignoresSafeArea tha, X notch ke neeche chala
-            // jata tha aur tap miss hota tha).
             Button {
                 dismiss()
             } label: {
@@ -73,6 +93,7 @@ struct StudentHighlightViewer: View {
 
 struct StudentHighlightPage: View {
     let item: HighlightItem
+    var isActive: Bool = true
 
     @EnvironmentObject private var repository: StoreRepository
     @Environment(\.openURL) private var openURL
@@ -116,7 +137,11 @@ struct StudentHighlightPage: View {
                              ? "Creator Highlight" : item.title)
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
                             .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity,
+                                   alignment: .leading)
                         HStack(spacing: 5) {
                             Image(systemName: "eye.fill")
                                 .font(.system(size: 13))
@@ -163,7 +188,8 @@ struct StudentHighlightPage: View {
                         }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.leading, 18)
+                .padding(.trailing, 16)
                 .padding(.bottom, 28)
             }
         }
@@ -176,6 +202,13 @@ struct StudentHighlightPage: View {
         }
         .onDisappear {
             player?.pause()
+        }
+        .onChange(of: isActive) { active in
+            if active {
+                player?.play()
+            } else {
+                player?.pause()
+            }
         }
     }
 
@@ -201,7 +234,7 @@ struct StudentHighlightPage: View {
                         urlString: item.thumbnailUrl.isEmpty
                             ? item.mediaUrl : item.thumbnailUrl,
                         systemFallback: "sparkles",
-                        contentMode: .fill
+                        contentMode: .fit
                     )
                     .frame(width: size.width, height: size.height)
                     .clipped()

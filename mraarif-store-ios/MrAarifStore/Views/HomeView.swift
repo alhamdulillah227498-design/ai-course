@@ -878,95 +878,97 @@ struct HomeHighlightCard: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.black
-                StudentRemoteImage(
-                    urlString: item.thumbnailUrl.isEmpty
-                        ? item.mediaUrl : item.thumbnailUrl,
-                    systemFallback: "sparkles",
-                    contentMode: .fill
-                )
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-                LinearGradient(
-                    colors: [.black.opacity(0.2), .clear,
-                             .black.opacity(0.87)],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(width: geo.size.width, height: geo.size.height)
-                VStack {
-                    HStack(alignment: .top) {
-                        ZStack {
-                            Circle()
-                                .fill(Color(hex: 0x25D366))
-                                .frame(width: 22, height: 22)
-                            Image(systemName: item.isVideo
-                                  ? "play.fill" : "camera.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                        Spacer()
-                        HStack(spacing: 3) {
-                            Image(systemName: "eye.fill")
-                                .font(.system(size: 10))
-                            Text(StudentFormat.compactCount(item.viewsCount))
-                                .font(.system(size: 9, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.45))
-                        .clipShape(Capsule())
-                    }
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.title.isEmpty
-                             ? "Creator Highlight" : item.title)
-                            .font(.system(size: allStyle ? 12 : 11,
-                                          weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        if allStyle {
-                            HStack(spacing: 6) {
-                                statPill("\(StudentFormat.compactCount(item.viewsCount)) views")
-                                statPill("\(StudentFormat.compactCount(item.likesCount)) likes")
-                            }
-                        } else {
-                            HStack(spacing: 4) {
-                                Image(systemName: "eye.fill")
-                                    .font(.system(size: 9))
-                                Text(StudentFormat.compactCount(item.viewsCount))
-                                Text("•")
-                                Image(systemName: "heart.fill")
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(isLiked
-                                                     ? Color(hex: 0xE1306C)
-                                                     : .white)
-                                Text(StudentFormat.compactCount(item.likesCount))
-                            }
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(8)
-                .frame(width: geo.size.width, height: geo.size.height)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius,
-                                        style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius,
-                                 style: .continuous)
-                    .stroke(Color(hex: 0x25D366), lineWidth: 1.8)
+        // GeometryReader hata diya: uske andar image/title offset ho
+        // raha tha (title left me ghusa hua lagta tha). Ab fixed frame
+        // + overlay layout hai, Android card (96x148, Crop, title
+        // bottom-start padding 7/6, maxLines 1) jaisa.
+        ZStack {
+            Color.black
+            StudentRemoteImage(
+                urlString: item.thumbnailUrl.isEmpty
+                    ? item.mediaUrl : item.thumbnailUrl,
+                systemFallback: "sparkles",
+                contentMode: .fill
+            )
+            LinearGradient(
+                colors: [.black.opacity(0.2), .clear,
+                         .black.opacity(0.87)],
+                startPoint: .top, endPoint: .bottom
             )
         }
         .frame(width: width, height: height)
         .frame(maxWidth: width == nil ? .infinity : nil)
+        .clipped()
+        .overlay(alignment: .top) {
+            HStack(alignment: .top) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: 0x25D366))
+                        .frame(width: 22, height: 22)
+                    Image(systemName: item.isVideo
+                          ? "play.fill" : "camera.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+                HStack(spacing: 3) {
+                    Image(systemName: "eye.fill")
+                        .font(.system(size: 10))
+                    Text(StudentFormat.compactCount(item.viewsCount))
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color.black.opacity(0.45))
+                .clipShape(Capsule())
+            }
+            .padding(6)
+        }
+        .overlay(alignment: .bottomLeading) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title.isEmpty
+                     ? "Creator Highlight" : item.title)
+                    .font(.system(size: allStyle ? 12 : 11,
+                                  weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(allStyle ? 2 : 1)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if allStyle {
+                    HStack(spacing: 6) {
+                        statPill("\(StudentFormat.compactCount(item.viewsCount)) views")
+                        statPill("\(StudentFormat.compactCount(item.likesCount)) likes")
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eye.fill")
+                            .font(.system(size: 9))
+                        Text(StudentFormat.compactCount(item.viewsCount))
+                        Text("•")
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(isLiked
+                                             ? Color(hex: 0xE1306C)
+                                             : .white)
+                        Text(StudentFormat.compactCount(item.likesCount))
+                    }
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius,
+                                    style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius,
+                             style: .continuous)
+                .stroke(Color(hex: 0x25D366), lineWidth: 1.8)
+        )
         .contentShape(Rectangle())
     }
 

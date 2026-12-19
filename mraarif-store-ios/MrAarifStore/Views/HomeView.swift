@@ -443,9 +443,9 @@ struct HomeView: View {
             }
         )
         .onDisappear {
-            // Direct video EpisodeVideoPlayerView khud sambhalta hai
-            // (playing hai to PiP, warna pause) — yahan pause karne
-            // se PiP start hi nahi hoga. Embed ko yahi se pause karo.
+            // Featured video me PiP band hai: tab/section badalne
+            // par EpisodeVideoPlayerView ka onDisappear use pause
+            // kar deta hai. Embed ko yahi se pause karo.
             featuredWebController.pause()
         }
         .onChange(of: settings.featuredVideoUrl) { newUrl in
@@ -463,8 +463,9 @@ struct HomeView: View {
     /// Inline player: direct file course episode wala hi player
     /// (EpisodeVideoPlayerView — wahi play/pause, ±10s buttons,
     /// double-tap seek, long-press 2x, seek bar/time, fullscreen
-    /// aur PiP controls), sirf screenshot restriction OFF hai kyunki
-    /// woh sirf course episode ke liye hai. Baaki sab embed
+    /// controls), lekin PiP band hai (user ki requirement) aur
+    /// screenshot restriction bhi OFF hai kyunki woh sirf course
+    /// episode ke liye hai. Baaki sab embed
     /// WKWebView (YouTube ke apne controls — play/pause, seek bar,
     /// fullscreen).
     @ViewBuilder
@@ -472,7 +473,8 @@ struct HomeView: View {
         if StudentFormat.isDirectVideo(settings.featuredVideoUrl) {
             if let featuredPlayer {
                 EpisodeVideoPlayerView(player: featuredPlayer,
-                                       protectContent: false)
+                                       protectContent: false,
+                                       allowsPiP: false)
             } else {
                 Color.black
                     .overlay(ProgressView().tint(.white))
@@ -1267,7 +1269,8 @@ struct FeaturedInlineWebPlayer: UIViewRepresentable {
         // Tap ke baad hi load hota hai — autoplay sound ke saath
         // ho, dusra tap na lage.
         config.mediaTypesRequiringUserActionForPlayback = []
-        config.allowsPictureInPictureMediaPlayback = true
+        // Featured video me PiP band hai (embed par bhi).
+        config.allowsPictureInPictureMediaPlayback = false
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.scrollView.isScrollEnabled = false

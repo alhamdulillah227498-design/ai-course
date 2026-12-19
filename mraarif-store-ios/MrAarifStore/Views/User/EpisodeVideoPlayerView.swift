@@ -259,8 +259,12 @@ final class EpisodePlayerSession: NSObject, ObservableObject {
     let player: AVPlayer
     /// Featured video jaise non-episode content par protection off
     /// rehta hai (Android me bhi FLAG_SECURE sirf course episode par
-    /// lagta hai), PiP phir bhi milta hai.
+    /// lagta hai).
     let protectContent: Bool
+    /// Featured video me PiP bilkul band hai (user ki requirement):
+    /// PiP button nahi dikhega, auto PiP bhi nahi hoga, tab/home
+    /// jaane par video pause ho jayega. Episode me default ON hai.
+    let allowsPiP: Bool
     let layerView: EpisodePlayerLayerView
     private(set) var pipController: AVPictureInPictureController?
 
@@ -309,13 +313,14 @@ final class EpisodePlayerSession: NSObject, ObservableObject {
         player.timeControlStatus != .paused
     }
 
-    init(player: AVPlayer, protectContent: Bool) {
+    init(player: AVPlayer, protectContent: Bool, allowsPiP: Bool = true) {
         self.player = player
         self.protectContent = protectContent
+        self.allowsPiP = allowsPiP
         self.layerView = EpisodePlayerLayerView(player: player)
         super.init()
 
-        if AVPictureInPictureController.isPictureInPictureSupported() {
+        if allowsPiP && AVPictureInPictureController.isPictureInPictureSupported() {
             let controller = AVPictureInPictureController(
                 playerLayer: layerView.playerLayer)
             controller?.delegate = self
@@ -363,6 +368,18 @@ final class EpisodePlayerSession: NSObject, ObservableObject {
         ) { [weak self] _ in
             self?.handleScreenshot()
         })
+        if !allowsPiP {
+            // PiP nahi hai, to Home/background jaane par featured
+            // video pause ho jaye — peeche awaaz na chalti rahe.
+            notificationTokens.append(center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.endTwoX()
+                self?.player.pause()
+                self?.refreshSecureMode()
+            })
+        }
         notificationTokens.append(center.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: player.currentItem, queue: .main
@@ -580,6 +597,7 @@ final class EpisodePlayerSession: NSObject, ObservableObject {
     /// par overlay nahi lag sakta, frame record ho jayega.
     @discardableResult
     func startPiP() -> Bool {
+        guard allowsPiP else { return false }
         if isPiPActive || pipStartRequested { return true }
         guard let pipController,
               pipController.isPictureInPicturePossible else {
@@ -800,6 +818,9 @@ final class EpisodePiPManager {
     /// to use band karo; wahi episode dobara khula hai to position
     /// aur playing state naye player ko de do.
     func register(_ session: EpisodePlayerSession) {
+        // Featured (PiP-off) session manager me register hi nahi
+        // hota — episode PiP/currentSession ko haath nahi lagega.
+        guard session.allowsPiP else { return }
         if let old = retainedSession, old !== session {
             let sameContent = old.player === session.player
                 || (old.assetURL != nil && old.assetURL == session.assetURL)
@@ -876,10 +897,14 @@ final class EpisodePiPManager {
 struct EpisodeVideoPlayerView: View {
     let player: AVPlayer
     var protectContent: Bool = true
+    /// Featured video ke liye false: PiP button/auto-PiP band,
+    /// baaki controls episode jaise hi.
+    var allowsPiP: Bool = true
 
     var body: some View {
         EpisodePlayerContentView(player: player,
-                                 protectContent: protectContent)
+                                 protectContent: protectContent,
+                                 allowsPiP: allowsPiP)
             .id(ObjectIdentifier(player))
     }
 }
@@ -902,9 +927,10 @@ private struct EpisodePlayerContentView: View {
     /// Timestamp isliye ki tap fire hi na ho to agla asli tap na mare.
     @State private var suppressTapUntil = Date.distantPast
 
-    init(player: AVPlayer, protectContent: Bool) {
+    init(player: AVPlayer, protectContent: Bool, allowsPiP: Bool) {
         _session = StateObject(wrappedValue: EpisodePlayerSession(
-            player: player, protectContent: protectContent))
+            player: player, protectContent: protectContent,
+            allowsPiP: allowsPiP))
     }
 
     var body: some View {
@@ -960,9 +986,11 @@ private struct EpisodePlayerContentView: View {
                 seekIndicatorTask?.cancel()
                 longPressTask?.cancel()
                 session.endTwoX()
-                // Swipe-back / tab switch: playing hai to PiP me bhejo,
-                // warna pause. Back button pehle hi PiP start kar chuka
-                // hota hai, tab startPiPIfPlaying true dekar pause rokta hai.
+                // Swipe-back / tab switch: episode playing hai to PiP
+                // me bhejo, warna pause. Featured (allowsPiP=false)
+                // me startPiPIfPlaying false dega, video pause hoga.
+                // Back button pehle hi PiP start kar chuka hota hai,
+                // tab startPiPIfPlaying true dekar pause rokta hai.
                 if !session.startPiPIfPlaying() {
                     session.pauseForDisappear()
                 }
@@ -1161,19 +1189,21 @@ private struct EpisodePlayerContentView: View {
                     .frame(width: 38, height: 38)
                     .background(Color.black.opacity(0.35))
                     .clipShape(Circle())
-                controlButton(
-                    systemImage: session.isPiPActive
-                        ? "pip.exit" : "pip.enter",
-                    label: session.isPiPActive
-                        ? "Exit Picture in Picture"
-                        : "Picture in Picture"
-                ) {
-                    session.togglePiP()
-                    scheduleHideControls()
+                if session.allowsPiP {
+                    controlButton(
+                        systemImage: session.isPiPActive
+                            ? "pip.exit" : "pip.enter",
+                        label: session.isPiPActive
+                            ? "Exit Picture in Picture"
+                            : "Picture in Picture"
+                    ) {
+                        session.togglePiP()
+                        scheduleHideControls()
+                    }
+                    .disabled(!session.isPiPPossible && !session.isPiPActive)
+                    .opacity(session.isPiPPossible || session.isPiPActive
+                             ? 1 : 0.4)
                 }
-                .disabled(!session.isPiPPossible && !session.isPiPActive)
-                .opacity(session.isPiPPossible || session.isPiPActive
-                         ? 1 : 0.4)
                 controlButton(systemImage: "arrow.up.left.and.arrow.down.right",
                               label: "Full screen") {
                     session.presentFullscreen()
@@ -1466,6 +1496,9 @@ final class EpisodeFullscreenPlayerViewController: UIViewController,
                                        action: #selector(seekForward),
                                        size: 48, symbolPointSize: 26)
 
+        // Featured (allowsPiP=false) fullscreen me PiP button hi
+        // nahi dikhega, baaki controls same rahenge.
+        pipButton.isHidden = !session.allowsPiP
         let topBar = UIStackView(arrangedSubviews: [closeButton, UIView(),
                                                     pipButton])
         topBar.axis = .horizontal

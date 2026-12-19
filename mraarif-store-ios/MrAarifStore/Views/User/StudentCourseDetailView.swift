@@ -119,9 +119,10 @@ struct StudentCourseDetailView: View {
             .padding(.bottom, 100)
         }
         .background(AppTheme.background)
-        // Shell header (Course title) upar float karta hai — detail
-        // ka top row + course title uske neeche se shuru ho, cover
-        // na ho. Profile se push hone par inset 0 milta hai.
+        // Android jaisa: course ke andar shell header nahi dikhta —
+        // push hote hi shell header hide + inset 0 kar deta hai,
+        // isliye top row seedha status bar ke neeche se shuru hota
+        // hai (deep-link cover me bhi inset 0 hai).
         .studentShellHeaderInset()
         .navigationBarHidden(true)
         .sheet(isPresented: $showPayment) {

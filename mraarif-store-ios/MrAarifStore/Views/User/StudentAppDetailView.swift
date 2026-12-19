@@ -81,9 +81,10 @@ struct StudentAppDetailView: View {
             }
         }
         .background(AppTheme.background)
-        // Shell header (Apps/Software title) upar float karta hai —
-        // detail ka apna top bar + title uske neeche se shuru ho,
-        // cover na ho. Profile se push hone par inset 0 milta hai.
+        // Android jaisa: app/software ke andar shell header nahi
+        // dikhta — push hote hi shell header hide + inset 0 kar
+        // deta hai, isliye apna top bar seedha status bar ke neeche
+        // se shuru hota hai (deep-link cover me bhi inset 0 hai).
         .studentShellHeaderInset()
         .navigationBarHidden(true)
         .sheet(isPresented: $showPayment) {
@@ -1091,11 +1092,14 @@ struct StudentAppsListView: View {
             }
         }
         .background(AppTheme.background)
-        // navigationTitle nahi — shell header title deta hai.
-        // Pushed (Home "All") par NavigationStack back button aayega.
-        // Category bar header ke neeche se shuru ho, isliye inset
-        // yahin andar lagta hai (bahar wala inset stack ke andar
-        // pahunchta nahi tha, chips header ke peeche chhup jate the).
+        // navigationTitle nahi — tab root par shell header title
+        // deta hai. Pushed (Home/Profile "All") par shell header
+        // hide ho jata hai aur inset 0 milta hai; wahan
+        // NavigationStack ka apna back button upar dikhta hai.
+        // Root par category bar header ke neeche se shuru ho,
+        // isliye inset yahin andar lagta hai (bahar wala inset
+        // stack ke andar pahunchta nahi tha, chips header ke
+        // peeche chhup jate the).
         .studentShellHeaderInset()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {

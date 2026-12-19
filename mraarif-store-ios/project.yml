@@ -24,6 +24,10 @@ targets:
     info:
       path: MrAarifStore/Info.plist
       properties:
+        # Payment sheet ka Save QR button QR ko photo gallery me
+        # save karta hai (addOnly permission); yeh key bina app
+        # permission maangte hi crash ho jayega.
+        NSPhotoLibraryAddUsageDescription: "QR code gallery me save karne ke liye photo access chahiye."
         LSApplicationQueriesSchemes:
           - upi
           - phonepe

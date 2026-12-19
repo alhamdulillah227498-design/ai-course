@@ -2,7 +2,11 @@ import SwiftUI
 
 // Navigation shell — Android StudentScreen jaisa:
 //  - Admin login ho to seedha AdminDashboard
-//  - Warna student shell: upar custom glass header (Profile par nahi),
+//  - Warna student shell: upar custom glass header (Profile par nahi,
+//    aur pushed detail/list screen par bhi nahi — Android me app/
+//    software inside view par header condition se hi band hai aur
+//    course detail fullscreen overlay header ko dhak deta hai, isliye
+//    header sirf tab root screens par dikhta hai),
 //    neeche floating capsule dock (native TabView bar nahi),
 //    content header + dock dono ke peeche scroll hota hai (glass blur).
 //
@@ -30,23 +34,59 @@ private struct HeaderHeightKey: PreferenceKey {
 // Pehle shell tabContent (saare NavigationStack ke BAHAR) par
 // safeAreaInset lagata tha — woh inset NavigationStack ke andar ke
 // root/pushed screens tak pahunchta hi nahi tha, isliye floating
-// header category chips aur detail title/top-bar ko cover kar raha
-// tha. Ab shell header ki height environment se deta hai aur har
-// screen (tab root + pushed detail) apne andar
-// .studentShellHeaderInset() lagati hai, taaki content header ke
-// neeche se shuru ho lekin scroll par glass ke peeche se guzre.
-// Profile tab par header nahi hai, isliye wahan value 0 milti hai —
-// Profile se push hui detail/list par koi khaali gap nahi aata.
+// header category chips ko cover kar raha tha. Ab shell header ki
+// height environment se deta hai aur har screen apne andar
+// .studentShellHeaderInset() lagati hai, taaki tab root ka content
+// header ke neeche se shuru ho lekin scroll par glass ke peeche se
+// guzre.
+//
+// Header sirf tab root par dikhta hai (Android parity, upar note
+// dekho): jaise hi kisi tab ke NavigationStack me detail/list push
+// hota hai, us tab ka root covered ho jata hai — shell us tab ke
+// liye header overlay hide kar deta hai aur inset environment 0
+// kar deta hai, isliye pushed screen ka apna top bar/back seedha
+// status bar ke neeche se shuru hota hai, khaali gap nahi bachta.
+// Root covered hone ki khabar har tab root par laga
+// StudentSwipeBackEnabler (PromptPostsView.swift) apne view
+// controller ke viewWillAppear/viewWillDisappear se deta hai —
+// push shuru hote hi covered=true, pop shuru hote hi false
+// (interactive swipe-back cancel ho to ulta callback aa jata hai,
+// header wapas chhup jata hai). Har tab ki state alag rakhi hai,
+// isliye ek tab me detail khula chhod kar dusre tab par jao to
+// wahan ka root header normal dikhta hai. Profile tab par header
+// pehle se nahi hai, wahan inset hamesha 0 hai.
 
 private struct StudentShellHeaderInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+/// Ye subtree kis tab ka hai (tabPage set karta hai; shell ke bahar
+/// presented sheet/cover me nil).
+private struct StudentShellTabKey: EnvironmentKey {
+    static let defaultValue: StudentTab? = nil
+}
+
+/// Tab root covered/uncovered hone ki report shell ko bhejne ke liye.
+private struct StudentShellRootCoveredChangedKey: EnvironmentKey {
+    static let defaultValue: (StudentTab, Bool) -> Void = { _, _ in }
+}
+
 extension EnvironmentValues {
-    /// Floating shell header ki height (Profile tab par 0).
+    /// Floating shell header ki height (Profile tab par aur pushed
+    /// detail/list screen par 0).
     var studentShellHeaderInset: CGFloat {
         get { self[StudentShellHeaderInsetKey.self] }
         set { self[StudentShellHeaderInsetKey.self] = newValue }
+    }
+
+    var studentShellTab: StudentTab? {
+        get { self[StudentShellTabKey.self] }
+        set { self[StudentShellTabKey.self] = newValue }
+    }
+
+    var studentShellRootCoveredChanged: (StudentTab, Bool) -> Void {
+        get { self[StudentShellRootCoveredChangedKey.self] }
+        set { self[StudentShellRootCoveredChangedKey.self] = newValue }
     }
 }
 
@@ -70,8 +110,10 @@ private struct StudentShellHeaderInsetModifier: ViewModifier {
 }
 
 extension View {
-    /// Shell header ke neeche se content shuru karo (tab root aur
-    /// pushed detail dono par lagana hai).
+    /// Shell header ke neeche se content shuru karo. Tab root par
+    /// header ki height milti hai; pushed detail/list par shell
+    /// inset 0 deta hai (header wahan dikhta hi nahi), isliye ye
+    /// modifier dono jagah bina condition lag sakta hai.
     func studentShellHeaderInset() -> some View {
         modifier(StudentShellHeaderInsetModifier())
     }
@@ -105,6 +147,9 @@ struct ContentView: View {
     @AppStorage("student_theme_mode") private var themeMode = "auto"
 
     @State private var selectedTab: StudentTab = .home
+    /// Jin tabs ka root kisi pushed detail/list se covered hai —
+    /// un par shell header hide + inset 0 (upar inset note dekho).
+    @State private var coveredTabs: Set<StudentTab> = []
     /// Selected dock pill ka morph animation (matchedGeometry).
     @Namespace private var dockNamespace
     /// Header ki measured height — content ko utna top inset milta hai
@@ -144,6 +189,36 @@ struct ContentView: View {
 
     // MARK: - Student shell (header + content + floating dock)
 
+    /// Shell header sirf tab root par: Profile par kabhi nahi, aur
+    /// selected tab me detail/list push ho to bhi nahi.
+    private var isShellHeaderVisible: Bool {
+        selectedTab != .profile && !coveredTabs.contains(selectedTab)
+    }
+
+    /// Kisi tab ke liye header inset: root uncovered ho tabhi header
+    /// ki height, warna 0 (pushed screen seedha status bar ke
+    /// neeche se shuru ho, khaali gap na bache).
+    private func shellHeaderInset(for tab: StudentTab) -> CGFloat {
+        if tab == .profile || coveredTabs.contains(tab) {
+            return 0
+        }
+        return headerHeight
+    }
+
+    /// Tab root observer (StudentSwipeBackEnabler) ki report.
+    /// No-op report par state mat chhedo, warna bekaar re-render
+    /// (launch par saare roots appear hokar covered=false bhejte hain).
+    private func setRootCovered(_ tab: StudentTab, _ covered: Bool) {
+        guard coveredTabs.contains(tab) != covered else { return }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            if covered {
+                coveredTabs.insert(tab)
+            } else {
+                coveredTabs.remove(tab)
+            }
+        }
+    }
+
     private var studentShell: some View {
         // Header + dock content ke UPAR float karte hain (VStack me nahi),
         // isliye scroll hota content dono glass ke peeche blur dikhta hai.
@@ -154,7 +229,9 @@ struct ContentView: View {
         tabContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .top) {
-                if selectedTab != .profile {
+                // Sirf tab root par header; detail/list push hote hi
+                // upar ki taraf slide hokar gayab (Android jaisa).
+                if isShellHeaderVisible {
                     header
                         .transition(
                             .move(edge: .top).combined(with: .opacity)
@@ -167,7 +244,11 @@ struct ContentView: View {
                     .padding(.bottom, 6)
             }
             .onPreferenceChange(HeaderHeightKey.self) { height in
-                if height > 0 {
+                // Header hidden ho (detail push/Profile) to preference
+                // default par gir jati hai — measured height (search
+                // khula ho to zyada) bacha kar rakho, warna pop par
+                // inset pehle chhota phir bada hokar jump karega.
+                if height > 0 && isShellHeaderVisible {
                     headerHeight = height
                 }
             }
@@ -180,13 +261,20 @@ struct ContentView: View {
                 StudentLiquidBackground()
                     .ignoresSafeArea()
             }
+            // Shell-level inset sirf fallback hai (shell se presented
+            // sheet waghera ke liye); har tab apna sahi inset
+            // tabPage se override karta hai, kyunki covered state
+            // har tab ki alag hai.
             .environment(
                 \.studentShellHeaderInset,
-                selectedTab == .profile ? 0 : headerHeight
+                isShellHeaderVisible ? headerHeight : 0
             )
             .environment(\.studentShellSearch, searchExpanded ? searchQuery : "")
             .environment(\.studentSwitchTab) { tab in
                 switchTab(tab)
+            }
+            .environment(\.studentShellRootCoveredChanged) { tab, covered in
+                setRootCovered(tab, covered)
             }
             .sheet(isPresented: $showNotifications) {
                 NavigationStack {
@@ -242,6 +330,15 @@ struct ContentView: View {
             .opacity(selectedTab == tab ? 1 : 0)
             .allowsHitTesting(selectedTab == tab)
             .accessibilityHidden(selectedTab != tab)
+            // Tab identity root observer ko, aur is tab ka apna
+            // header inset (root covered = detail push = 0) poore
+            // subtree ko — pushed screens environment NavigationStack
+            // se inherit karti hain.
+            .environment(\.studentShellTab, tab)
+            .environment(
+                \.studentShellHeaderInset,
+                shellHeaderInset(for: tab)
+            )
     }
 
     private func switchTab(_ tab: StudentTab) {

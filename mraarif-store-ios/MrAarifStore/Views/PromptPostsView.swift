@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Swipe-back enabler (custom back wali screens ke liye)
+// MARK: - Swipe-back enabler + tab-root observer
 //
 // Navigation bar hide karne se iOS interactive pop (edge swipe-back)
 // gesture bhi band kar deta hai — custom back button ke saath user
@@ -10,20 +10,73 @@ import UIKit
 // pop gesture ka delegate ban kar swipe-back wapas chalu karta hai,
 // sirf tab jab stack me ek se zyada screen ho (root par swipe band).
 // Har tab ka apna NavigationStack hai, isliye har tab root par lagana
-// padta hai (Home/Apps/Software/Profile/Prompt roots par laga hai).
+// padta hai (Home/Courses/Apps/Software/Profile roots par laga hai).
+//
+// Dusra kaam: shell header sirf tab root par dikhe (Android parity —
+// course/app detail ke andar upper header nahi aata). Iska view
+// controller tab root ka child hai, isliye root ke appearance
+// callbacks ise milte hain: detail/list push shuru hote hi
+// viewWillDisappear (root covered), pop shuru hote hi
+// viewWillAppear (root uncovered). Ye report environment callback
+// se ContentView ko jaati hai, jo us tab ka header + inset band/
+// chalu karta hai (ContentView.swift ka inset note dekho).
+// Interactive swipe-back beech me cancel ho to UIKit ulta callback
+// bhejta hai, isliye header sahi state me wapas chala jata hai.
+// fullScreenCover (highlight viewer/deep-link detail) root ko cover
+// karta hai to bhi covered report jaati hai — cover ke peeche header
+// waise bhi nahi dikhta, dismiss par uncovered aa jata hai. Sheet
+// (page sheet) presenter ko disappear nahi karti, isliye sheet ke
+// peeche header state nahi badalti.
+
+/// Tab root ke appearance callbacks sunne wala khaali controller.
+private final class StudentTabRootObserverViewController: UIViewController {
+    /// true = root kisi pushed/presented screen se covered hai.
+    var onCoveredChanged: ((Bool) -> Void)?
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        onCoveredChanged?(false)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        onCoveredChanged?(true)
+    }
+}
 
 struct StudentSwipeBackEnabler: UIViewControllerRepresentable {
+    /// Ye root kis tab ka hai (ContentView tabPage set karta hai).
+    /// Shell ke bahar (standalone PromptPostsView) nil — tab koi
+    /// report nahi jaati.
+    @Environment(\.studentShellTab) private var shellTab
+    @Environment(\.studentShellRootCoveredChanged)
+    private var rootCoveredChanged
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIViewController(context: Context) -> UIViewController {
-        let controller = UIViewController()
+    func makeUIViewController(
+        context: Context
+    ) -> StudentTabRootObserverViewController {
+        let controller = StudentTabRootObserverViewController()
         controller.view.backgroundColor = .clear
         controller.view.isUserInteractionEnabled = false
         return controller
     }
 
-    func updateUIViewController(_ controller: UIViewController,
-                                context: Context) {
+    func updateUIViewController(
+        _ controller: StudentTabRootObserverViewController,
+        context: Context
+    ) {
+        // Latest tab + callback bandho (closure har render par naya
+        // banta hai, kaam wahi hai).
+        if let shellTab {
+            let report = rootCoveredChanged
+            controller.onCoveredChanged = { covered in
+                report(shellTab, covered)
+            }
+        } else {
+            controller.onCoveredChanged = nil
+        }
         DispatchQueue.main.async {
             guard let navigation = controller.navigationController
             else { return }
@@ -31,6 +84,22 @@ struct StudentSwipeBackEnabler: UIViewControllerRepresentable {
             navigation.interactivePopGestureRecognizer?.delegate =
                 context.coordinator
             navigation.interactivePopGestureRecognizer?.isEnabled = true
+        }
+    }
+
+    static func dismantleUIViewController(
+        _ controller: StudentTabRootObserverViewController,
+        coordinator: Coordinator
+    ) {
+        // Shell hi hat raha hai (admin login) — covered state saaf
+        // kar do taaki student shell wapas aane par header galti se
+        // chhupa na rahe. Teardown ke beech state mutation se bachne
+        // ke liye report agle runloop par bhejo.
+        guard let onCoveredChanged = controller.onCoveredChanged
+        else { return }
+        controller.onCoveredChanged = nil
+        DispatchQueue.main.async {
+            onCoveredChanged(false)
         }
     }
 
@@ -140,8 +209,9 @@ struct StudentPromptPostsListView: View {
             }
         }
         .background(PromptNeutral.bg)
-        // Shell header upar float karta hai — apna top bar uske
-        // neeche se shuru ho, cover na ho.
+        // Ye list hamesha pushed aati hai (Home "All") — shell
+        // header wahan hide rehta hai aur inset 0 milta hai, isliye
+        // apna top bar seedha status bar ke neeche se shuru hota hai.
         .studentShellHeaderInset()
         // Ek hi back: custom arrow (neeche). System nav bar + system
         // back dono hide, warna do-do back/nav bar dikhte hain.
@@ -433,8 +503,9 @@ struct StudentPromptPostDetailView: View {
             }
         }
         .background(PromptNeutral.bg)
-        // Shell header upar float karta hai — fixed top bar + post
-        // title uske neeche se shuru ho, cover na ho.
+        // Detail par shell header hide rehta hai aur inset 0 milta
+        // hai (deep-link cover me bhi) — fixed top bar seedha status
+        // bar ke neeche se shuru hota hai.
         .studentShellHeaderInset()
         // Ek hi back: fixed top bar wala custom arrow. System nav
         // bar/back hide; edge swipe-back root ke

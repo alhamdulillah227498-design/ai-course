@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import WebKit
 
 // Home tab (Android StudentHomeTab order): headline banner (admin ON) ->
 // quiz banner -> live banner (live ho to) -> Highlights -> Prompt & Posts
@@ -14,9 +15,14 @@ struct HomeView: View {
     @Environment(\.studentShellSearch) private var shellSearch: String
 
     @State private var selectedHighlight: HighlightItem?
-    @State private var playingFeaturedVideo = false
     @State private var featuredInlinePlaying = false
     @State private var featuredPlayer: AVPlayer?
+    /// Jis URL ke liye inline player chala tha — admin URL badle to
+    /// purana player reset ho, galat video na chalta rahe.
+    @State private var featuredPlayingUrl = ""
+    @State private var featuredPausedByScroll = false
+    @StateObject private var featuredWebController =
+        FeaturedWebPlayerController()
 
     private var settings: AppSettings { repository.appSettings }
 
@@ -72,18 +78,6 @@ struct HomeView: View {
             .fullScreenCover(item: $selectedHighlight) { item in
                 StudentHighlightViewer(highlights: sortedHighlights,
                                        startId: item.id)
-            }
-            .sheet(isPresented: $playingFeaturedVideo) {
-                StudentVideoPlayerView(
-                    title: settings.featuredVideoTitle.isEmpty
-                        ? "Creator Masterclass: Viral Content & Editing"
-                        : settings.featuredVideoTitle,
-                    videoUrl: settings.featuredVideoUrl,
-                    // Featured video course episode nahi hai —
-                    // Android me bhi capture protection sirf episode
-                    // par lagta hai. PiP phir bhi milega.
-                    protectContent: false
-                )
             }
         }
         .studentTheme()
@@ -368,6 +362,10 @@ struct HomeView: View {
     }
 
     // Audit §2.11: Admin Pick badge, 180 thumb, coral play, inline play.
+    // Tap = wahi card me video chal padta hai (Android
+    // isPlayingHomeFeaturedVideo jaisa): direct mp4/m3u8 AVPlayer se,
+    // YouTube/Vimeo/Drive/archive embed WKWebView se — koi new page,
+    // sheet ya "Watch Now" step nahi, chahe URL kisi bhi type ka ho.
     private var featuredVideoSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             StudentAndroidSectionHeader(
@@ -381,14 +379,15 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     Color(hex: 0x0F172A)
-                    if featuredInlinePlaying,
-                       StudentFormat.isDirectVideo(settings.featuredVideoUrl) {
-                        VideoPlayer(player: featuredPlayer)
+                    if featuredInlinePlaying {
+                        featuredInlinePlayer
                     } else {
                         StudentRemoteImage(
-                            urlString: settings.featuredVideoThumbnail,
+                            urlString: featuredThumbnailUrl,
                             systemFallback: "play.rectangle.fill"
                         )
+                        // Pura thumbnail tappable (Android clickable
+                        // box jaisa), sirf play circle nahi.
                         Button {
                             startFeaturedVideo()
                         } label: {
@@ -400,6 +399,9 @@ struct HomeView: View {
                                     .font(.system(size: 32))
                                     .foregroundStyle(.white)
                             }
+                            .frame(maxWidth: .infinity,
+                                   maxHeight: .infinity)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -429,21 +431,109 @@ struct HomeView: View {
             .shadow(color: .black.opacity(0.08), radius: 8, x: 0, y: 2)
             .padding(.horizontal, 18)
         }
+        // Card screen se bahar scroll ho jaye to pause — homepage
+        // par peeche se awaaz na aati rahe. Wapas aane par
+        // auto-resume nahi, user controls se khud play karega.
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onChange(of: geo.frame(in: .global).midY) { midY in
+                        handleFeaturedVisibility(midY: midY)
+                    }
+            }
+        )
         .onDisappear {
-            featuredPlayer?.pause()
+            pauseFeaturedVideo()
+        }
+        .onChange(of: settings.featuredVideoUrl) { newUrl in
+            // Admin ne URL badla: purana inline player band karke
+            // thumbnail par wapas, naya video tap par chalega.
+            if featuredInlinePlaying && newUrl != featuredPlayingUrl {
+                featuredInlinePlaying = false
+                featuredPlayer?.pause()
+                featuredPlayer = nil
+                featuredWebController.pause()
+            }
         }
     }
 
-    private func startFeaturedVideo() {
-        if StudentFormat.isDirectVideo(settings.featuredVideoUrl),
-           let url = StudentFormat.url(settings.featuredVideoUrl) {
-            if featuredPlayer == nil {
-                featuredPlayer = AVPlayer(url: url)
+    /// Inline player: direct file AVPlayer (native play/pause, seek,
+    /// fullscreen controls), baaki sab embed WKWebView (YouTube ke
+    /// apne controls — play/pause, seek bar, fullscreen).
+    @ViewBuilder
+    private var featuredInlinePlayer: some View {
+        if StudentFormat.isDirectVideo(settings.featuredVideoUrl) {
+            VideoPlayer(player: featuredPlayer)
+        } else if let embed = FeaturedVideoEmbed.resolve(
+            settings.featuredVideoUrl) {
+            FeaturedInlineWebPlayer(embed: embed,
+                                    controller: featuredWebController)
+        } else {
+            // URL parse hi nahi hua (startFeaturedVideo aise me
+            // inline on karta hi nahi) — phir bhi khali black card
+            // na rahe, play button se retry mile.
+            Button {
+                startFeaturedVideo()
+            } label: {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(AppTheme.accentCoral)
             }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Admin thumbnail na diya ho to YouTube video ki apni
+    /// thumbnail dikhao, khali fallback icon nahi.
+    private var featuredThumbnailUrl: String {
+        if !settings.featuredVideoThumbnail.isEmpty {
+            return settings.featuredVideoThumbnail
+        }
+        if let id = FeaturedVideoEmbed.youTubeId(settings.featuredVideoUrl) {
+            return "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"
+        }
+        return ""
+    }
+
+    private func startFeaturedVideo() {
+        let rawUrl = settings.featuredVideoUrl
+        // Sound: silent switch ON ho tab bhi awaaz aaye (.playback).
+        AudioSessionManager.activatePlayback()
+        featuredPausedByScroll = false
+        if StudentFormat.isDirectVideo(rawUrl),
+           let url = StudentFormat.url(rawUrl) {
+            if featuredPlayer == nil || featuredPlayingUrl != rawUrl {
+                let player = AVPlayer(url: url)
+                player.isMuted = false
+                player.volume = 1.0
+                featuredPlayer = player
+            }
+            featuredPlayingUrl = rawUrl
             featuredInlinePlaying = true
             featuredPlayer?.play()
-        } else {
-            playingFeaturedVideo = true
+        } else if FeaturedVideoEmbed.resolve(rawUrl) != nil {
+            featuredPlayingUrl = rawUrl
+            featuredInlinePlaying = true
+            // Embed autoplay=1 ke saath load hota hai aur tap hi
+            // user gesture hai — sound ke saath wahi card me
+            // chal padega, dusra tap nahi lagega.
+        }
+    }
+
+    private func pauseFeaturedVideo() {
+        featuredPlayer?.pause()
+        featuredWebController.pause()
+    }
+
+    private func handleFeaturedVisibility(midY: CGFloat) {
+        guard featuredInlinePlaying else { return }
+        let offScreen = midY < 0
+            || midY > UIScreen.main.bounds.height
+        if offScreen && !featuredPausedByScroll {
+            featuredPausedByScroll = true
+            pauseFeaturedVideo()
+        } else if !offScreen {
+            featuredPausedByScroll = false
         }
     }
 
@@ -1015,6 +1105,237 @@ struct StudentAllHighlightsView: View {
         .fullScreenCover(item: $selectedHighlight) { item in
             StudentHighlightViewer(highlights: filteredHighlights,
                                    startId: item.id)
+        }
+    }
+}
+
+// MARK: - Featured video inline embed (homepage card ke andar hi play)
+//
+// Admin featuredVideoUrl me YouTube / Stream / MP4 kuch bhi daal
+// sakta hai (Android admin label bhi yahi hai: "Featured Video URL
+// (YouTube / Stream / MP4)"). Direct mp4/m3u8 HomeView AVPlayer se
+// chalata hai; baaki link yahan embed URL me badal kar WKWebView me
+// homepage card ke andar hi autoplay hote hain — Android
+// InAppCourseVideoPlayer (WebView + YouTube iframe embed) jaisa hi
+// mechanism. Pehle non-direct link par sheet khulti thi jisme
+// "Watch Now" dabane par external browser khulta tha; woh step
+// hata diya gaya hai.
+
+struct FeaturedVideoEmbed: Equatable {
+    let url: URL
+    /// YouTube ke liye iframe HTML load hota hai taaki origin
+    /// youtube.com rahe (warna embed error aa sakta hai); baaki
+    /// embed URL seedha load hota hai.
+    let isYouTube: Bool
+
+    static func resolve(_ raw: String) -> FeaturedVideoEmbed? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = StudentFormat.url(trimmed) else {
+            return nil
+        }
+        if let id = youTubeId(trimmed),
+           let embedUrl = URL(
+            string: "https://www.youtube.com/embed/\(id)"
+                + "?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+                + "&enablejsapi=1&controls=1") {
+            return FeaturedVideoEmbed(url: embedUrl, isYouTube: true)
+        }
+        let host = (url.host ?? "").lowercased()
+        let parts = url.pathComponents.filter { $0 != "/" }
+        // Vimeo: vimeo.com/{id} -> player embed.
+        if host.contains("vimeo.com"), !host.contains("player."),
+           let id = parts.first, id.allSatisfy({ $0.isNumber }),
+           let embedUrl = URL(
+            string: "https://player.vimeo.com/video/\(id)"
+                + "?autoplay=1&playsinline=1") {
+            return FeaturedVideoEmbed(url: embedUrl, isYouTube: false)
+        }
+        // Google Drive: /file/d/{id}/view -> /preview.
+        if host.contains("drive.google.com"),
+           let dIndex = parts.firstIndex(of: "d"),
+           dIndex + 1 < parts.count,
+           let embedUrl = URL(
+            string: "https://drive.google.com/file/d/"
+                + "\(parts[dIndex + 1])/preview") {
+            return FeaturedVideoEmbed(url: embedUrl, isYouTube: false)
+        }
+        // Archive.org: /details/{id} -> /embed/{id}
+        // (Android player bhi yahi embed use karta hai).
+        if host.contains("archive.org"), parts.first == "details",
+           parts.count > 1,
+           let embedUrl = URL(
+            string: "https://archive.org/embed/\(parts[1])"
+                + "?autoplay=1&playsinline=1") {
+            return FeaturedVideoEmbed(url: embedUrl, isYouTube: false)
+        }
+        // Bunny / pehle se embed link / koi aur stream page: URL
+        // seedha inline webview me, autoplay param ke saath.
+        var components = URLComponents(url: url,
+                                       resolvingAgainstBaseURL: false)
+        var query = components?.queryItems ?? []
+        if !query.contains(where: { $0.name == "autoplay" }) {
+            query.append(URLQueryItem(name: "autoplay", value: "1"))
+            components?.queryItems = query
+        }
+        return FeaturedVideoEmbed(url: components?.url ?? url,
+                                  isYouTube: false)
+    }
+
+    /// youtube.com/watch?v=, youtu.be/, /shorts/, /embed/, /live/,
+    /// /v/ — sab form se video id (Android extractYouTubeVideoId
+    /// wale hi pattern).
+    static func youTubeId(_ raw: String) -> String? {
+        guard let url = StudentFormat.url(
+            raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return nil
+        }
+        let host = (url.host ?? "").lowercased()
+        let parts = url.pathComponents.filter { $0 != "/" }
+        var candidate: String?
+        if host == "youtu.be" || host.hasSuffix(".youtu.be") {
+            candidate = parts.first
+        } else if host.contains("youtube") {
+            if let v = URLComponents(url: url,
+                                     resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "v" })?.value {
+                candidate = v
+            } else if let first = parts.first,
+                      ["shorts", "embed", "live", "v"].contains(first),
+                      parts.count > 1 {
+                candidate = parts[1]
+            }
+        }
+        guard let id = candidate, id.count >= 6, id.count <= 20,
+              id.allSatisfy({
+                  $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_"
+              }) else {
+            return nil
+        }
+        return id
+    }
+}
+
+/// Scroll-off / tab-change par homepage se web player pause karne
+/// ke liye WKWebView ka weak reference rakhta hai.
+final class FeaturedWebPlayerController: ObservableObject {
+    weak var webView: WKWebView?
+
+    func pause() {
+        // YouTube iframe (enablejsapi=1) ko postMessage command,
+        // Vimeo ko bhi, aur seedha <video> element ho to use bhi.
+        let js = """
+        (function() {
+          document.querySelectorAll('video')
+            .forEach(function(v) { v.pause(); });
+          var f = document.querySelector('iframe');
+          if (f && f.contentWindow) {
+            f.contentWindow.postMessage(
+              '{"event":"command","func":"pauseVideo","args":""}', '*');
+            f.contentWindow.postMessage('{"method":"pause"}', '*');
+          }
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+}
+
+struct FeaturedInlineWebPlayer: UIViewRepresentable {
+    let embed: FeaturedVideoEmbed
+    let controller: FeaturedWebPlayerController
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        // Card ke andar hi chale; fullscreen button se bada ho.
+        config.allowsInlineMediaPlayback = true
+        // Tap ke baad hi load hota hai — autoplay sound ke saath
+        // ho, dusra tap na lage.
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.allowsPictureInPictureMediaPlayback = true
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.scrollView.isScrollEnabled = false
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
+        controller.webView = webView
+        load(embed, into: webView, coordinator: context.coordinator)
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        controller.webView = webView
+        if context.coordinator.loadedUrl != embed.url.absoluteString {
+            load(embed, into: webView, coordinator: context.coordinator)
+        }
+    }
+
+    static func dismantleUIView(_ webView: WKWebView,
+                                coordinator: Coordinator) {
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+    }
+
+    private func load(_ embed: FeaturedVideoEmbed, into webView: WKWebView,
+                      coordinator: Coordinator) {
+        coordinator.loadedUrl = embed.url.absoluteString
+        coordinator.allowedHost = embed.url.host?.lowercased()
+        if embed.isYouTube {
+            let html = """
+            <!DOCTYPE html><html><head>
+            <meta name="viewport" content="width=device-width, \
+            initial-scale=1, maximum-scale=1">
+            <style>html,body{margin:0;padding:0;background:#000;\
+            height:100%;overflow:hidden}\
+            iframe{border:0;width:100%;height:100%;display:block}</style>
+            </head><body>
+            <iframe src="\(embed.url.absoluteString)" \
+            allow="accelerometer; autoplay; clipboard-write; \
+            encrypted-media; gyroscope; picture-in-picture; fullscreen" \
+            allowfullscreen></iframe>
+            </body></html>
+            """
+            webView.loadHTMLString(
+                html, baseURL: URL(string: "https://www.youtube.com"))
+        } else {
+            webView.load(URLRequest(url: embed.url))
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var loadedUrl: String?
+        var allowedHost: String?
+
+        /// Embed ke andar ke link (jaise "Watch on YouTube") card
+        /// ko bahar na le jayein — main-frame navigation sirf
+        /// embed host / jaane-pehchane player hosts par allowed
+        /// hai. Subframe (player ke andar ke) hamesha allowed.
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard navigationAction.targetFrame?.isMainFrame == true,
+                  let host = navigationAction.request.url?.host?
+                    .lowercased() else {
+                decisionHandler(.allow)
+                return
+            }
+            let allowedSuffixes = ["youtube.com",
+                                   "youtube-nocookie.com",
+                                   "google.com", "vimeo.com",
+                                   "archive.org",
+                                   "mediadelivery.net",
+                                   "bunnycdn.com"]
+            if host == allowedHost
+                || allowedSuffixes.contains(where: {
+                    host == $0 || host.hasSuffix("." + $0)
+                }) {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
         }
     }
 }

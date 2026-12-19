@@ -906,10 +906,12 @@ struct StudentCoursesListView: View {
             }
         }
         .background(AppTheme.background)
-        // navigationTitle nahi — shell header "Course" title deta hai.
-        // Pushed (Home "All") par bhi shell header upar rehta hai;
-        // back ke liye NavigationStack ka apna back button aayega.
-        // Category bar header ke neeche se shuru ho, isliye inset
+        // navigationTitle nahi — tab root par shell header "Course"
+        // title deta hai. Pushed (Home/Profile "All") par shell
+        // header hide ho jata hai aur inset 0 milta hai; wahan
+        // NavigationStack ka apna back button upar dikhta hai aur
+        // category bar uske neeche se shuru hoti hai. Root par
+        // category bar header ke neeche se shuru ho, isliye inset
         // yahin andar lagta hai (bahar wala inset stack ke andar
         // pahunchta nahi tha, chips header ke peeche chhup jate the).
         .studentShellHeaderInset()

@@ -443,7 +443,10 @@ struct HomeView: View {
             }
         )
         .onDisappear {
-            pauseFeaturedVideo()
+            // Direct video EpisodeVideoPlayerView khud sambhalta hai
+            // (playing hai to PiP, warna pause) — yahan pause karne
+            // se PiP start hi nahi hoga. Embed ko yahi se pause karo.
+            featuredWebController.pause()
         }
         .onChange(of: settings.featuredVideoUrl) { newUrl in
             // Admin ne URL badla: purana inline player band karke
@@ -457,13 +460,23 @@ struct HomeView: View {
         }
     }
 
-    /// Inline player: direct file AVPlayer (native play/pause, seek,
-    /// fullscreen controls), baaki sab embed WKWebView (YouTube ke
-    /// apne controls — play/pause, seek bar, fullscreen).
+    /// Inline player: direct file course episode wala hi player
+    /// (EpisodeVideoPlayerView — wahi play/pause, ±10s buttons,
+    /// double-tap seek, long-press 2x, seek bar/time, fullscreen
+    /// aur PiP controls), sirf screenshot restriction OFF hai kyunki
+    /// woh sirf course episode ke liye hai. Baaki sab embed
+    /// WKWebView (YouTube ke apne controls — play/pause, seek bar,
+    /// fullscreen).
     @ViewBuilder
     private var featuredInlinePlayer: some View {
         if StudentFormat.isDirectVideo(settings.featuredVideoUrl) {
-            VideoPlayer(player: featuredPlayer)
+            if let featuredPlayer {
+                EpisodeVideoPlayerView(player: featuredPlayer,
+                                       protectContent: false)
+            } else {
+                Color.black
+                    .overlay(ProgressView().tint(.white))
+            }
         } else if let embed = FeaturedVideoEmbed.resolve(
             settings.featuredVideoUrl) {
             FeaturedInlineWebPlayer(embed: embed,

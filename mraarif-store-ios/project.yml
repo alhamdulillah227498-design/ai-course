@@ -28,6 +28,12 @@ targets:
         # save karta hai (addOnly permission); yeh key bina app
         # permission maangte hi crash ho jayega.
         NSPhotoLibraryAddUsageDescription: "QR code gallery me save karne ke liye photo access chahiye."
+        # Google login (Supabase OAuth) callback scheme:
+        # mraarifstore://auth-callback par sheet app me wapas aati hai.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.mraarif.store.supabase.auth
+            CFBundleURLSchemes:
+              - mraarifstore
         LSApplicationQueriesSchemes:
           - upi
           - phonepe

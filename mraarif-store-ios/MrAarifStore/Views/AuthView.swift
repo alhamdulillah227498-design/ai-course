@@ -19,8 +19,6 @@ struct AuthView: View {
     @State private var passwordVisible = false
     @State private var isSubmitting = false
     @State private var localError: String?
-    @State private var showGooglePrompt = false
-    @State private var googleEmailInput = ""
 
     var body: some View {
         if embedded {
@@ -65,15 +63,6 @@ struct AuthView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AppTheme.background)
-        .alert("Login to Google", isPresented: $showGooglePrompt) {
-            TextField("Google email", text: $googleEmailInput)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-            Button("Continue") { googleSignIn() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Enter your Google email to continue.")
-        }
         .onChange(of: auth.currentUser) { user in
             if user != nil && !embedded {
                 dismiss()
@@ -158,8 +147,7 @@ struct AuthView: View {
             orDivider
 
             Button {
-                googleEmailInput = emailInput
-                showGooglePrompt = true
+                googleSignIn()
             } label: {
                 HStack(spacing: 12) {
                     Text("G")
@@ -318,25 +306,23 @@ struct AuthView: View {
         }
     }
 
+    // Google button: device ke Gmail accounts ka chooser khulta hai
+    // (Supabase OAuth sheet), manual email type nahi karna padta.
     private func googleSignIn() {
-        let email = googleEmailInput.trimmingCharacters(in: .whitespaces).lowercased()
-        guard isValidEmail(email) else {
-            localError = "Invalid email address"
-            return
-        }
+        guard !isSubmitting else { return }
         isSubmitting = true
         localError = nil
         Task {
             do {
-                _ = try await auth.signInWithGoogle(
-                    email: email,
-                    name: nameInput.trimmingCharacters(in: .whitespaces)
-                )
+                _ = try await auth.signInWithGoogleAccountPicker()
                 if !embedded {
                     dismiss()
                 }
             } catch {
-                localError = error.localizedDescription
+                // User ne sheet cancel ki ho to error mat dikhao
+                if (error as NSError).code != 2 {
+                    localError = error.localizedDescription
+                }
             }
             isSubmitting = false
         }

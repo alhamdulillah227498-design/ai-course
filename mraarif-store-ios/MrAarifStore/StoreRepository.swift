@@ -353,6 +353,172 @@ final class StoreRepository: ObservableObject {
         }
     }
 
+    // MARK: - Shared counters (Android + iPhone ek hi Supabase count)
+    //
+    // Highlights: highlights.views_count / likes_count (Android
+    // incrementHighlightView/toggleHighlightLike yahi columns upsert
+    // karta hai). Course: courses.views_count.
+    //
+    // Purana iOS code screen par aaye stale snapshot par +1 karke
+    // PATCH karta tha aur local state update hi nahi karta tha, isliye
+    // count aage badhta hi nahi tha aur dusri taraf (Android) ke
+    // increments overwrite ho sakte the. Ab har increment pehle
+    // server se fresh count padhta hai, phir conditional PATCH
+    // (column=eq.puranaCount) karta hai — beech me kisi aur ne count
+    // badhaya ho to PATCH khaali lautta hai aur fresh count ke saath
+    // retry hota hai, kisi ka increment khoya nahi jata. Naya count
+    // local @Published state me bhi lag jata hai taaki card/detail
+    // turant wahi dikhaye jo server par hai; refresh() bhi hamesha
+    // select=* se fresh counters laata hai.
+
+    private struct ViewsCountRow: Codable {
+        var viewsCount: Int64
+        enum CodingKeys: String, CodingKey {
+            case viewsCount = "views_count"
+        }
+    }
+
+    private struct LikesCountRow: Codable {
+        var likesCount: Int64
+        enum CodingKeys: String, CodingKey {
+            case likesCount = "likes_count"
+        }
+    }
+
+    private static func counterQueryValue(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.~")
+        return value.addingPercentEncoding(
+            withAllowedCharacters: allowed) ?? value
+    }
+
+    /// Ek counter column ko delta se badhao/gatao (0 se neeche nahi).
+    /// Server par final count return hota hai; network fail par nil.
+    private func adjustCounter(
+        table: String, id: String, column: String, delta: Int64
+    ) async -> Int64? {
+        guard !id.isEmpty, delta != 0 else { return nil }
+        let encodedId = Self.counterQueryValue(id)
+        for _ in 0..<4 {
+            // 1) Fresh count server se (stale snapshot kabhi nahi).
+            let current: Int64?
+            if column == "likes_count" {
+                let rows: [LikesCountRow]? = try? await client.select(
+                    table, query: "id=eq.\(encodedId)&select=likes_count")
+                current = rows?.first?.likesCount
+            } else {
+                let rows: [ViewsCountRow]? = try? await client.select(
+                    table, query: "id=eq.\(encodedId)&select=views_count")
+                current = rows?.first?.viewsCount
+            }
+            guard let current else { return nil }
+            let updated = max(0, current + delta)
+            if updated == current { return current }
+            // 2) Conditional PATCH: sirf tab lage jab count abhi bhi
+            //    wahi ho jo humne padha tha.
+            let query = "id=eq.\(encodedId)&\(column)=eq.\(current)"
+            do {
+                let data: Data
+                if column == "likes_count" {
+                    data = try await client.update(
+                        table, query: query,
+                        LikesCountRow(likesCount: updated))
+                } else {
+                    data = try await client.update(
+                        table, query: query,
+                        ViewsCountRow(viewsCount: updated))
+                }
+                // Representation khaali = beech me count badal gaya,
+                // fresh count padh ke dobara try karo.
+                let applied = (try? JSONSerialization.jsonObject(
+                    with: data) as? [Any])?.isEmpty == false
+                if applied { return updated }
+            } catch {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Course khulne par views +1 (Android recordCourseView wala
+    /// event: course detail open). Local state bhi update hoti hai.
+    @discardableResult
+    func incrementCourseViews(id: String) async -> Int64? {
+        // Optimistic: UI turant +1 dikhaye, server result se reconcile.
+        if let index = courses.firstIndex(where: { $0.id == id }) {
+            courses[index].viewsCount += 1
+        }
+        let result = await adjustCounter(
+            table: "courses", id: id, column: "views_count", delta: 1)
+        if let result,
+           let index = courses.firstIndex(where: { $0.id == id }) {
+            courses[index].viewsCount = result
+        }
+        return result
+    }
+
+    /// Highlight page active hone par views +1 (Android viewer ka
+    /// LaunchedEffect(hl.id) -> incrementHighlightView).
+    @discardableResult
+    func incrementHighlightViews(id: String) async -> Int64? {
+        if let index = highlights.firstIndex(where: { $0.id == id }) {
+            highlights[index].viewsCount += 1
+        }
+        let result = await adjustCounter(
+            table: "highlights", id: id, column: "views_count", delta: 1)
+        if let result,
+           let index = highlights.firstIndex(where: { $0.id == id }) {
+            highlights[index].viewsCount = result
+        }
+        return result
+    }
+
+    /// Like toggle par likes +/-1 (Android toggleHighlightLike;
+    /// liked state dono taraf device-local set me rehta hai).
+    @discardableResult
+    func adjustHighlightLikes(id: String, delta: Int64) async -> Int64? {
+        if let index = highlights.firstIndex(where: { $0.id == id }) {
+            highlights[index].likesCount = max(
+                0, highlights[index].likesCount + delta)
+        }
+        let result = await adjustCounter(
+            table: "highlights", id: id, column: "likes_count",
+            delta: delta)
+        if let result,
+           let index = highlights.firstIndex(where: { $0.id == id }) {
+            highlights[index].likesCount = result
+        }
+        return result
+    }
+
+    /// Admin save se pehle server ke fresh counters utha lo taaki
+    /// purane snapshot ka upsert views/likes peeche na kar de.
+    func freshCourseViewsCount(id: String) async -> Int64? {
+        let rows: [ViewsCountRow]? = try? await client.select(
+            "courses",
+            query: "id=eq.\(Self.counterQueryValue(id))&select=views_count")
+        return rows?.first?.viewsCount
+    }
+
+    func freshHighlightCounts(
+        id: String
+    ) async -> (views: Int64, likes: Int64)? {
+        struct Row: Decodable {
+            var viewsCount: Int64
+            var likesCount: Int64
+            enum CodingKeys: String, CodingKey {
+                case viewsCount = "views_count"
+                case likesCount = "likes_count"
+            }
+        }
+        let rows: [Row]? = try? await client.select(
+            "highlights",
+            query: "id=eq.\(Self.counterQueryValue(id))"
+                + "&select=views_count,likes_count")
+        guard let row = rows?.first else { return nil }
+        return (row.viewsCount, row.likesCount)
+    }
+
     // MARK: - Private
 
     private func load<T: Decodable>(

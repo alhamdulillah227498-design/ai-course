@@ -30,6 +30,13 @@ struct StudentCourseDetailView: View {
     @State private var inlinePlayer: AVPlayer?
     @State private var lockedMessage: String?
 
+    /// Views hamesha repository ke fresh count se — increment ke
+    /// baad aur refresh par server wala count hi dikhega.
+    private var liveViewsCount: Int64 {
+        repository.courses.first { $0.id == course.id }?.viewsCount
+            ?? course.viewsCount
+    }
+
     private var isOwned: Bool {
         repository.studentOwnsCourse(course, user: auth.currentUser)
     }
@@ -191,7 +198,7 @@ struct StudentCourseDetailView: View {
             if let user = auth.currentUser {
                 await repository.refreshUserData(userId: user.uid)
             }
-            await repository.studentIncrementCourseViews(course)
+            await repository.incrementCourseViews(id: course.id)
         }
         .refreshable {
             await repository.refresh()
@@ -293,7 +300,7 @@ struct StudentCourseDetailView: View {
         HStack(spacing: 5) {
             Image(systemName: "eye.fill")
                 .font(.system(size: 15))
-            Text(StudentFormat.compactCount(course.viewsCount))
+            Text(StudentFormat.compactCount(liveViewsCount))
                 .font(.system(size: 12, weight: .semibold))
             Text("• \(course.totalEpisodes) episodes")
                 .font(.system(size: 11))

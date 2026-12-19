@@ -142,38 +142,4 @@ extension StoreRepository {
         )
     }
 
-    // MARK: - View / like counters (best effort, Android jaisa increment)
-
-    func studentIncrementCourseViews(_ course: Course) async {
-        struct ViewsPatch: Encodable {
-            var viewsCount: Int64
-            enum CodingKeys: String, CodingKey { case viewsCount = "views_count" }
-        }
-        _ = try? await SupabaseClient.shared.update(
-            "courses", query: "id=eq.\(course.id)",
-            ViewsPatch(viewsCount: course.viewsCount + 1)
-        )
-    }
-
-    func studentIncrementHighlightViews(_ item: HighlightItem) async {
-        struct ViewsPatch: Encodable {
-            var viewsCount: Int64
-            enum CodingKeys: String, CodingKey { case viewsCount = "views_count" }
-        }
-        _ = try? await SupabaseClient.shared.update(
-            "highlights", query: "id=eq.\(item.id)",
-            ViewsPatch(viewsCount: item.viewsCount + 1)
-        )
-    }
-
-    func studentIncrementHighlightLikes(_ item: HighlightItem, delta: Int64) async {
-        struct LikesPatch: Encodable {
-            var likesCount: Int64
-            enum CodingKeys: String, CodingKey { case likesCount = "likes_count" }
-        }
-        _ = try? await SupabaseClient.shared.update(
-            "highlights", query: "id=eq.\(item.id)",
-            LikesPatch(likesCount: max(0, item.likesCount + delta))
-        )
-    }
 }

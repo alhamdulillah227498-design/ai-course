@@ -99,6 +99,8 @@ struct StudentHighlightPage: View {
     @Environment(\.openURL) private var openURL
     @State private var isLiked = false
     @State private var likesCount: Int64 = 0
+    @State private var viewsCount: Int64 = 0
+    @State private var countedView = false
     @State private var player: AVPlayer?
 
     var body: some View {
@@ -145,7 +147,7 @@ struct StudentHighlightPage: View {
                         HStack(spacing: 5) {
                             Image(systemName: "eye.fill")
                                 .font(.system(size: 13))
-                            Text("\(item.viewsCount) views")
+                            Text("\(viewsCount) views")
                                 .font(.system(size: 12))
                         }
                         .foregroundStyle(Color(hex: 0xD1D5DB))
@@ -182,7 +184,7 @@ struct StudentHighlightPage: View {
                                     .font(.system(size: 24))
                                     .foregroundStyle(.white)
                             }
-                            Text("\(item.viewsCount)")
+                            Text("\(viewsCount)")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
@@ -194,11 +196,15 @@ struct StudentHighlightPage: View {
             }
         }
         .onAppear {
+            // Counts repository ke fresh server count se lo (viewer ko
+            // mila snapshot purana ho sakta hai).
+            let live = repository.highlights.first { $0.id == item.id }
             isLiked = StudentLocalStore.likedHighlightIds().contains(item.id)
-            likesCount = item.likesCount
-            Task {
-                await repository.studentIncrementHighlightViews(item)
-            }
+            likesCount = live?.likesCount ?? item.likesCount
+            viewsCount = live?.viewsCount ?? item.viewsCount
+            // Sirf active page ka view count ho — bagal wale pages bhi
+            // render hote hain, unka view ginna galat tha.
+            if isActive { countView() }
         }
         .onDisappear {
             player?.pause()
@@ -206,8 +212,12 @@ struct StudentHighlightPage: View {
         .onChange(of: isActive) { active in
             if active {
                 player?.play()
+                countView()
             } else {
                 player?.pause()
+                // Wapas is page par aane par Android pager ki tarah
+                // view phir gina jayega.
+                countedView = false
             }
         }
     }
@@ -263,14 +273,29 @@ struct StudentHighlightPage: View {
         }
     }
 
+    /// Active page ka view shared Supabase counter me +1.
+    private func countView() {
+        guard !countedView else { return }
+        countedView = true
+        viewsCount += 1
+        Task {
+            if let serverCount = await repository
+                .incrementHighlightViews(id: item.id) {
+                viewsCount = serverCount
+            }
+        }
+    }
+
     private func toggleLike() {
         let nowLiked = StudentLocalStore.toggleLikedHighlight(item.id)
         isLiked = nowLiked
-        likesCount = max(0, likesCount + (nowLiked ? 1 : -1))
+        let delta: Int64 = nowLiked ? 1 : -1
+        likesCount = max(0, likesCount + delta)
         Task {
-            await repository.studentIncrementHighlightLikes(
-                item, delta: nowLiked ? 1 : -1
-            )
+            if let serverCount = await repository
+                .adjustHighlightLikes(id: item.id, delta: delta) {
+                likesCount = serverCount
+            }
         }
     }
 }

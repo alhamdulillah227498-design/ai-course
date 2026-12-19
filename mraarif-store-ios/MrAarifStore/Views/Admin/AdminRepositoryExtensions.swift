@@ -40,6 +40,12 @@ extension StoreRepository {
         var saved = course
         let isNew = saved.id.isEmpty
         if isNew { saved.id = Self.adminNewId("course_") }
+        // Edit save par server ka fresh views_count rakho, warna
+        // purane snapshot ka upsert shared counter peeche kar dega.
+        if !isNew,
+           let freshViews = await freshCourseViewsCount(id: saved.id) {
+            saved.viewsCount = freshViews
+        }
         saved.episodes = saved.episodes.map { episode in
             var ep = episode
             if ep.id.isEmpty { ep.id = Self.adminNewId("ep_") }
@@ -133,7 +139,13 @@ extension StoreRepository {
 
     func adminSaveHighlight(_ highlight: HighlightItem) async throws {
         var saved = highlight
-        if saved.id.isEmpty { saved.id = Self.adminNewId("hl_") }
+        let isNew = saved.id.isEmpty
+        if isNew { saved.id = Self.adminNewId("hl_") }
+        // Edit save par fresh views/likes rakho (shared counters).
+        if !isNew, let fresh = await freshHighlightCounts(id: saved.id) {
+            saved.viewsCount = fresh.views
+            saved.likesCount = fresh.likes
+        }
         if saved.timestamp == 0 { saved.timestamp = Self.adminNowMillis }
         _ = try await adminClient.upsert("highlights", saved)
         await refresh()

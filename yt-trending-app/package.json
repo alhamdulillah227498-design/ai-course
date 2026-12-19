@@ -1,0 +1,4 @@
+{"name":"yt-trending","version":"1.0.0","private":true,
+ "description":"YT Trending — Unofficial trending videos viewer (public YouTube data, not affiliated with YouTube)",
+ "dependencies":{"@capacitor/android":"^6.1.2","@capacitor/core":"^6.1.2","@capacitor/ios":"^6.1.2"},
+ "devDependencies":{"@capacitor/cli":"^6.1.2"}}

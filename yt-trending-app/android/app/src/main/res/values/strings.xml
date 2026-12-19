@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">YT Trending</string>
+    <string name="title_activity_main">YT Trending</string>
+    <string name="package_name">com.mraarif.yttrending</string>
+    <string name="custom_url_scheme">com.mraarif.yttrending</string>
+</resources>

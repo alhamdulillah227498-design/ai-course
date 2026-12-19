@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import AuthenticationServices
+import SafariServices
 import UIKit
 
 // Android data/supabase/SupabaseAuthManager.kt ka Swift version.
@@ -25,6 +26,8 @@ final class AuthManager: ObservableObject {
     private let defaults = UserDefaults.standard
     private var dynamicAdminEmails: Set<String> = []
     private var webAuthSession: ASWebAuthenticationSession?
+    private var googleContinuation: CheckedContinuation<URL, Error>?
+    private weak var googleSafariVC: SFSafariViewController?
 
     // Authorized admin ke SHA-256 hashes (plaintext credentials code me nahi hain).
     // NOTE: pehle wale hashes Android ke asli admin credentials se match hi
@@ -354,22 +357,33 @@ final class AuthManager: ObservableObject {
         isLoading = true
         defer { isLoading = false }
 
+        // In-app sheet hi khulegi, external Safari kabhi nahi:
+        // ASWebAuthenticationSession app ke andar system sheet hai.
+        // Keyboard band karke thoda ruk kar start karo, warna sheet
+        // presentation fail ho sakti hai (login atka hua lagta tha).
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil, from: nil, for: nil)
+        try? await Task.sleep(nanoseconds: 350_000_000)
+
         let callbackURL: URL = try await withCheckedThrowingContinuation { continuation in
+            googleContinuation = continuation
             let session = ASWebAuthenticationSession(
                 url: authURL, callbackURLScheme: "mraarifstore"
             ) { [weak self] url, error in
-                self?.webAuthSession = nil
+                guard let self else { return }
+                self.webAuthSession = nil
                 if let url {
-                    continuation.resume(returning: url)
+                    self.resumeGoogleLogin(.success(url))
                 } else if let error = error as? ASWebAuthenticationSessionError,
                           error.code == .canceledLogin {
-                    continuation.resume(throwing: NSError(
+                    self.resumeGoogleLogin(.failure(NSError(
                         domain: "AuthManager", code: 2,
-                        userInfo: [NSLocalizedDescriptionKey: "Google login cancel ho gaya"]))
+                        userInfo: [NSLocalizedDescriptionKey: "Google login cancel ho gaya"])))
                 } else {
-                    continuation.resume(throwing: error ?? NSError(
+                    self.resumeGoogleLogin(.failure(error ?? NSError(
                         domain: "AuthManager", code: 3,
-                        userInfo: [NSLocalizedDescriptionKey: "Google login fail ho gaya"]))
+                        userInfo: [NSLocalizedDescriptionKey: "Google login fail ho gaya. Dobara try karo."])))
                 }
             }
             // false = Safari ke login Gmail accounts chooser me dikhenge
@@ -377,13 +391,65 @@ final class AuthManager: ObservableObject {
             session.presentationContextProvider = GoogleAuthPresentationAnchor.shared
             webAuthSession = session
             if !session.start() {
+                // Fallback bhi in-app hi: SFSafariViewController app
+                // ke andar khulta hai, external browser nahi. Callback
+                // mraarifstore:// par onOpenURL se yahi continuation
+                // resume hoga (handleGoogleCallback).
                 webAuthSession = nil
-                continuation.resume(throwing: NSError(
-                    domain: "AuthManager", code: 4,
-                    userInfo: [NSLocalizedDescriptionKey: "Google login sheet khul nahi payi"]))
+                let safari = SFSafariViewController(url: authURL)
+                safari.modalPresentationStyle = .pageSheet
+                googleSafariVC = safari
+                if let top = Self.topViewController() {
+                    top.present(safari, animated: true)
+                } else {
+                    googleSafariVC = nil
+                    resumeGoogleLogin(.failure(NSError(
+                        domain: "AuthManager", code: 4,
+                        userInfo: [NSLocalizedDescriptionKey: "Google login sheet khul nahi payi. Dobara try karo."])))
+                }
             }
         }
 
+        return try await completeGoogleLogin(callbackURL: callbackURL)
+    }
+
+    private func resumeGoogleLogin(_ result: Result<URL, Error>) {
+        guard let continuation = googleContinuation else { return }
+        googleContinuation = nil
+        continuation.resume(with: result)
+    }
+
+    /// App entry onOpenURL se: SFSafari fallback ka callback yahan
+    /// aata hai. Pending picker ho to use resume karo, warna (cold
+    /// start) seedha login complete karo.
+    func handleGoogleCallback(_ url: URL) {
+        guard url.scheme == "mraarifstore" else { return }
+        googleSafariVC?.dismiss(animated: true)
+        googleSafariVC = nil
+        if googleContinuation != nil {
+            resumeGoogleLogin(.success(url))
+        } else {
+            Task {
+                do { _ = try await completeGoogleLogin(callbackURL: url) }
+                catch { errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first
+        var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+            ?? scene?.windows.first?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+
+    private func completeGoogleLogin(callbackURL: URL) async throws -> AppUser {
         // Callback fragment me access_token aata hai (implicit flow);
         // error kabhi query me bhi aata hai, dono parse karo.
         var params: [String: String] = [:]
@@ -678,9 +744,12 @@ final class GoogleAuthPresentationAnchor: NSObject,
     static let shared = GoogleAuthPresentationAnchor()
     func presentationAnchor(for session: ASWebAuthenticationSession)
         -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes
+        let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+        let scene = scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first
+        return scene?.windows.first { $0.isKeyWindow }
+            ?? scene?.windows.first
+            ?? ASPresentationAnchor()
     }
 }

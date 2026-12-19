@@ -19,6 +19,7 @@ struct AuthView: View {
     @State private var passwordVisible = false
     @State private var isSubmitting = false
     @State private var localError: String?
+    @State private var showErrorAlert = false
 
     var body: some View {
         if embedded {
@@ -65,6 +66,14 @@ struct AuthView: View {
         .background(AppTheme.background)
         .scrollDismissesKeyboard(.interactively)
         .dismissKeyboardOnDisappear()
+        .onChange(of: localError) { error in
+            if error != nil { showErrorAlert = true }
+        }
+        .alert("Login Problem", isPresented: $showErrorAlert) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(localError ?? "")
+        }
         .onChange(of: auth.currentUser) { user in
             if user != nil && !embedded {
                 dismiss()
@@ -292,8 +301,10 @@ struct AuthView: View {
             localError = "Invalid email address"
             return
         }
-        guard passwordInput.count >= 6 else {
-            localError = "Password must be at least 6 characters"
+        // 6-char check yahan mat lagao: admin password chhota ho to
+        // login yahi ruk jata tha. Signup par AuthManager check karta hai.
+        guard !passwordInput.isEmpty else {
+            localError = "Please enter your password"
             return
         }
 

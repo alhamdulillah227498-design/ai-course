@@ -42,6 +42,9 @@ struct MrAarifStoreApp: App {
                 .environmentObject(auth)
                 .environmentObject(repository)
                 .tint(AppTheme.selectedViolet)
+                .onOpenURL { url in
+                    auth.handleGoogleCallback(url)
+                }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background {

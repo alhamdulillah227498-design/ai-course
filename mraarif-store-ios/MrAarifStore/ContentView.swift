@@ -192,6 +192,20 @@ struct ContentView: View {
         .onChange(of: selectedTab) { _ in KeyboardDismisser.dismiss() }
         .onChange(of: coveredTabs) { _ in KeyboardDismisser.dismiss() }
         .onChange(of: auth.isAdmin) { _ in KeyboardDismisser.dismiss() }
+        // Account switch/logout: purane user ka owned access turant
+        // saaf, naye user ka apna data fresh fetch. Iske bina dusra
+        // account pehle wale ke buy kiye course access kar sakta tha.
+        .onChange(of: auth.currentUser?.uid) { uid in
+            if let uid, !uid.isEmpty {
+                repository.clearUserOwnedData()
+                Task {
+                    await repository.fetchPayments()
+                    await repository.refreshUserData(userId: uid)
+                }
+            } else {
+                repository.clearUserOwnedData()
+            }
+        }
         .onChange(of: showNotifications) { _ in KeyboardDismisser.dismiss() }
     }
 

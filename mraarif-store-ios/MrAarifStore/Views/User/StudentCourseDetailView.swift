@@ -108,7 +108,10 @@ struct StudentCourseDetailView: View {
                 if course.totalEpisodes > 0 {
                     prevNextRow
                 }
-                if !course.notesUrl.isEmpty,
+                // Materials bhi paid course ka hissa hain: sirf
+                // usi account ko jisne buy kiya (free course me
+                // studentOwnsCourse true deta hai).
+                if isOwned, !course.notesUrl.isEmpty,
                    let notesUrl = StudentFormat.url(course.notesUrl) {
                     materialsButton(notesUrl)
                 }

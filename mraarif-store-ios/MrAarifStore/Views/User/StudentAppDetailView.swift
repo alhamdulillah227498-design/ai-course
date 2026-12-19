@@ -264,7 +264,12 @@ struct StudentAppDetailView: View {
     }
 
     private var shareText: String {
-        "Check out \(app.title): \(app.downloadUrl)"
+        // Paid app ka download link share se leak na ho: link
+        // sirf free/owned app par, warna sirf title.
+        if isOwned {
+            return "Check out \(app.title): \(app.downloadUrl)"
+        }
+        return "Check out \(app.title) on MrAarif Store"
     }
 
     // MARK: - Header (audit §6.2)

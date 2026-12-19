@@ -20,6 +20,9 @@ final class StoreRepository: ObservableObject {
     @Published private(set) var liveSession = LiveSession()
     @Published private(set) var adminEmails: [AdminRoleRecord] = []
     @Published private(set) var ownedCourseIds: Set<String> = []
+    /// ownedCourseIds kis account ke hain — access sirf usi ID ko
+    /// milega jisne buy/grant liya hai, dusre account ko kabhi nahi.
+    private(set) var ownedCourseIdsOwnerId: String = "" 
 
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastRefreshedAt: Date?
@@ -39,7 +42,19 @@ final class StoreRepository: ObservableObject {
         return ids.compactMap { id in courses.first { $0.id == id } }
     }
 
-    func ownsCourse(_ courseId: String) -> Bool { ownedCourseIds.contains(courseId) }
+    /// Owned check hamesha account ID ke saath: purane user ke
+    /// ownedCourseIds naye user ko access nahi de sakte.
+    func ownsCourse(_ courseId: String, userId: String) -> Bool {
+        !userId.isEmpty && ownedCourseIdsOwnerId == userId
+            && ownedCourseIds.contains(courseId)
+    }
+
+    /// Logout / account switch par purane user ka access turant
+    /// saaf karo (naya data aane ka wait nahi).
+    func clearUserOwnedData() {
+        ownedCourseIds = []
+        ownedCourseIdsOwnerId = ""
+    }
 
     // MARK: - Refresh (pull-to-refresh ready)
 
@@ -69,11 +84,24 @@ final class StoreRepository: ObservableObject {
 
     /// Login user ke owned courses (user_courses) + payments/chats jab zaroorat ho.
     func refreshUserData(userId: String) async {
-        guard !userId.isEmpty else { return }
+        guard !userId.isEmpty else {
+            clearUserOwnedData()
+            return
+        }
+        // Account badla hai to purane user ke owned courses fetch
+        // complete hone se pehle hi hata do — beech me dusra
+        // account paid course access na kar paye.
+        if ownedCourseIdsOwnerId != userId {
+            clearUserOwnedData()
+        }
         if let rows: [UserCourse] = try? await client.select(
             "user_courses", query: "user_id=eq.\(userId)&select=course_id"
         ) {
             ownedCourseIds = Set(rows.map(\.courseId).filter { !$0.isEmpty })
+            ownedCourseIdsOwnerId = userId
+        } else if ownedCourseIdsOwnerId != userId {
+            // Fetch fail: purana access wapas mat lao, khaali rakho.
+            clearUserOwnedData()
         }
     }
 

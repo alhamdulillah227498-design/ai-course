@@ -27,6 +27,7 @@ struct ProfileView: View {
     @State private var supportToast = false
     @State private var watchHistory: [WatchHistoryItem] = []
     @State private var playingHistoryItem: WatchHistoryItem?
+    @State private var showHistoryLocked = false
     @State private var avatarItem: PhotosPickerItem?
     @State private var avatarData: Data? = UserDefaults.standard
         .data(forKey: "student_avatar_data")
@@ -109,6 +110,11 @@ struct ProfileView: View {
         .sheet(item: $playingHistoryItem) { item in
             StudentVideoPlayerView(title: item.episodeTitle,
                                    videoUrl: item.videoUrl)
+        }
+        .alert("Course Locked", isPresented: $showHistoryLocked) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Ye episode sirf usi account se chalega jisne course buy kiya hai.")
         }
         .onChange(of: avatarItem) { item in
             guard let item else { return }
@@ -448,7 +454,14 @@ struct ProfileView: View {
                     HStack(spacing: 10) {
                         ForEach(Array(watchHistory.prefix(10))) { item in
                             Button {
-                                playingHistoryItem = item
+                                // Paid episode sirf usi account se
+                                // chalega jisne course buy kiya hai.
+                                if repository.studentCanWatchHistory(
+                                    item, user: auth.currentUser) {
+                                    playingHistoryItem = item
+                                } else {
+                                    showHistoryLocked = true
+                                }
                             } label: {
                                 historyCard(item)
                             }
@@ -1293,9 +1306,12 @@ struct StudentUpdateDialogView: View {
 // MARK: - Full Watch History (audit §8.16)
 
 struct StudentWatchHistoryView: View {
+    @EnvironmentObject private var repository: StoreRepository
+    @EnvironmentObject private var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
     @State private var items: [WatchHistoryItem] = []
     @State private var playingItem: WatchHistoryItem?
+    @State private var showLocked = false
 
     var body: some View {
         ScrollView {
@@ -1363,7 +1379,12 @@ struct StudentWatchHistoryView: View {
                 } else {
                     ForEach(items) { item in
                         Button {
-                            playingItem = item
+                            if repository.studentCanWatchHistory(
+                                item, user: auth.currentUser) {
+                                playingItem = item
+                            } else {
+                                showLocked = true
+                            }
                         } label: {
                             historyRow(item)
                         }
@@ -1381,6 +1402,11 @@ struct StudentWatchHistoryView: View {
         .sheet(item: $playingItem) { item in
             StudentVideoPlayerView(title: item.episodeTitle,
                                    videoUrl: item.videoUrl)
+        }
+        .alert("Course Locked", isPresented: $showLocked) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Ye episode sirf usi account se chalega jisne course buy kiya hai.")
         }
         .onAppear {
             items = StudentLocalStore.watchHistory()

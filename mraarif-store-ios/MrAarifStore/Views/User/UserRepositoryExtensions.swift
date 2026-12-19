@@ -38,9 +38,11 @@ extension StoreRepository {
 
     /// Login user ke apne payments (payments list pehle fetchPayments() se aati hai).
     func studentMyPayments(user: AppUser) -> [PaymentRecord] {
-        payments.filter {
-            $0.userId == user.uid
-                || $0.userEmail.lowercased() == user.email.lowercased()
+        payments.filter { payment in
+            (!user.uid.isEmpty && payment.userId == user.uid)
+                || (!user.email.isEmpty && !payment.userEmail.isEmpty
+                    && payment.userEmail.lowercased()
+                        == user.email.lowercased())
         }
     }
 
@@ -69,7 +71,7 @@ extension StoreRepository {
     func studentOwnsCourse(_ course: Course, user: AppUser?) -> Bool {
         if course.isFree { return true }
         guard let user else { return false }
-        if ownsCourse(course.id) { return true }
+        if ownsCourse(course.id, userId: user.uid) { return true }
         return studentHasApprovedPayment(itemId: course.id, user: user)
     }
 
@@ -82,6 +84,22 @@ extension StoreRepository {
             return true
         }
         return studentHasApprovedPayment(itemId: app.id, user: user)
+    }
+
+    /// Watch history se episode tabhi chale jab is account ko
+    /// access ho: course owned/free ho, ya episode free preview
+    /// (isFree / episode 1) ho. History device-local hai, isliye
+    /// dusre account ke dekhe paid episode yahan se nahi chalenge.
+    func studentCanWatchHistory(
+        _ item: WatchHistoryItem, user: AppUser?
+    ) -> Bool {
+        guard let course = courses.first(where: { $0.id == item.courseId })
+        else { return false }
+        if studentOwnsCourse(course, user: user) { return true }
+        let episode = course.episodes.first { $0.id == item.episodeId }
+            ?? course.episodes.first { $0.videoUrl == item.videoUrl }
+        guard let episode else { return false }
+        return episode.isFree || episode.episodeNumber == 1
     }
 
     /// Coupon 100% course unlock: user_courses me row + owned refresh.

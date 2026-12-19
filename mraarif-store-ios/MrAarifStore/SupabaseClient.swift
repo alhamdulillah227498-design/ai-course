@@ -75,6 +75,19 @@ final class SupabaseClient {
 
         let (data, response) = try await session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401, accessToken != nil,
+           !endpoint.contains("/auth/v1/") {
+            // User JWT expire ho gaya hoga: anon key se ek baar retry
+            // karo taaki login hote hue bhi data band na ho jaye.
+            // Auth endpoints par retry nahi (wahan 401 asli error hai).
+            var retry = req
+            retry.setValue("Bearer \(Config.supabaseAnonKey)",
+                           forHTTPHeaderField: "Authorization")
+            if let (retryData, retryResponse) = try? await session.data(for: retry),
+               (200..<300).contains((retryResponse as? HTTPURLResponse)?.statusCode ?? 0) {
+                return retryData
+            }
+        }
         guard (200..<300).contains(status) else {
             throw SupabaseError.http(status: status,
                                      body: String(data: data, encoding: .utf8) ?? "")

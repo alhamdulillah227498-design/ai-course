@@ -63,6 +63,7 @@ struct AuthView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AppTheme.background)
+        .scrollDismissesKeyboard(.interactively)
         .dismissKeyboardOnDisappear()
         .onChange(of: auth.currentUser) { user in
             if user != nil && !embedded {
@@ -101,14 +102,16 @@ struct AuthView: View {
                 label: "Full Name (Optional)",
                 placeholder: "Enter your full name",
                 text: $nameInput,
-                systemImage: "person.fill"
+                systemImage: "person.fill",
+                contentType: .name
             )
             authField(
                 label: "Email Address",
                 placeholder: "Enter your email",
                 text: $emailInput,
                 systemImage: "envelope.fill",
-                keyboard: .emailAddress
+                keyboard: .emailAddress,
+                contentType: .emailAddress
             )
             passwordField
 
@@ -176,6 +179,8 @@ struct AuthView: View {
                 )
             }
             .buttonStyle(.plain)
+            .disabled(isSubmitting || auth.isLoading)
+            .opacity(isSubmitting || auth.isLoading ? 0.6 : 1)
         }
         .padding(24)
         .background(AppTheme.surface)
@@ -234,13 +239,16 @@ struct AuthView: View {
                            placeholder: String,
                            text: Binding<String>,
                            systemImage: String,
-                           keyboard: UIKeyboardType = .default) -> some View {
+                           keyboard: UIKeyboardType = .default,
+                           contentType: UITextContentType? = nil) -> some View {
         fieldShell(label: label) {
             Image(systemName: systemImage)
                 .foregroundStyle(AppTheme.brandPrimary)
             TextField(placeholder, text: text)
                 .font(.system(size: 14))
                 .keyboardType(keyboard)
+                .textContentType(contentType)
+                .submitLabel(.next)
                 .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
                 .autocorrectionDisabled(keyboard == .emailAddress)
         }
@@ -258,6 +266,9 @@ struct AuthView: View {
                 }
             }
             .font(.system(size: 14))
+            .textContentType(.password)
+            .submitLabel(.go)
+            .onSubmit { submit() }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             Button {
@@ -289,14 +300,13 @@ struct AuthView: View {
         isSubmitting = true
         Task {
             do {
-                if name.isEmpty {
-                    _ = try await auth.signIn(email: email,
-                                              password: passwordInput)
-                } else {
-                    _ = try await auth.signUp(name: name,
-                                              email: email,
-                                              password: passwordInput)
-                }
+                // Unified flow (Android jaisa): pehle login (admin
+                // check samet), account na ho aur naam bhara ho tab
+                // naya account. Naam bhara hone se admin login ab
+                // bypass nahi hoga.
+                _ = try await auth.signInOrSignUp(name: name,
+                                                  email: email,
+                                                  password: passwordInput)
                 if !embedded {
                     dismiss()
                 }

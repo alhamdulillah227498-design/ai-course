@@ -118,6 +118,9 @@ final class AuthManager: ObservableObject {
         }
 
         // 2. Student: Supabase Auth password grant
+        // Purana (expired) session token auth request ke saath gaya to
+        // GoTrue 401 de sakta hai — fresh login se pehle saaf karo.
+        client.accessToken = nil
         isLoading = true
         defer { isLoading = false }
         do {
@@ -137,7 +140,8 @@ final class AuthManager: ObservableObject {
                                role: "student")
             defaults.removeObject(forKey: "pending_verification_email")
             saveDeviceSession(user: user)
-            saveSession(user: user, role: .student, token: response.accessToken ?? "")
+            saveSession(user: user, role: .student, token: response.accessToken ?? "",
+                        refreshToken: response.refreshToken)
             return user
         } catch let error as SupabaseError {
             // Email confirm na ho tab bhi direct login (Android parity)
@@ -159,6 +163,53 @@ final class AuthManager: ObservableObject {
                 throw fail("Account not found with this email. Please Sign Up.")
             }
             throw fail("Login failed: Incorrect email or password. Please verify and try again.")
+        } catch let error as URLError {
+            throw fail(networkMessage(error))
+        } catch {
+            // Decode waghera ka raw error user ko mat dikhao
+            if (error as NSError).domain == "AuthManager" { throw error }
+            throw fail("Login failed. Please try again.")
+        }
+    }
+
+    // MARK: - Unified login (Android handleUnifiedLogin jaisa)
+    //
+    // Pehle naam bhara hone par seedha signUp chalta tha: admin ID +
+    // naam bharne par admin check bypass ho jata tha (admin panel
+    // khulta hi nahi tha) aur existing user ko fake uid wala session
+    // mil jata tha. Ab pehle login try hota hai (admin check samet);
+    // account na mile aur naam bhara ho tabhi naya account banta hai.
+    @discardableResult
+    func signInOrSignUp(name: String, email: String,
+                        password: String) async throws -> AppUser {
+        let cleanName = name.trimmingCharacters(in: .whitespaces)
+        if cleanName.isEmpty {
+            return try await signIn(email: email, password: password)
+        }
+        do {
+            return try await signIn(email: email, password: password)
+        } catch {
+            // Sirf "account nahi mila / galat password" par signup try
+            // karo; network waghera error par wahi error dikhao.
+            let msg = (error as NSError).localizedDescription
+            guard msg.contains("Incorrect password or account not found")
+                    || msg.contains("Account not found") else {
+                throw error
+            }
+            return try await signUp(name: cleanName, email: email,
+                                    password: password)
+        }
+    }
+
+    private func networkMessage(_ error: URLError) -> String {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost,
+             .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+            return "Please connect to internet"
+        case .timedOut:
+            return "Connection timed out. Please try again."
+        default:
+            return "Login failed. Please check your internet and try again."
         }
     }
 
@@ -177,11 +228,20 @@ final class AuthManager: ObservableObject {
             throw fail("Password must be at least 6 characters")
         }
 
+        // Admin credentials naam ke saath bhi admin panel hi kholein
+        if isAuthorizedAdminCredentials(email: cleanEmail, password: cleanPass) {
+            let admin = makeAdminUser(email: cleanEmail)
+            saveSession(user: admin, role: .admin, token: "admin_supabase_token")
+            return admin
+        }
+
+        client.accessToken = nil
         isLoading = true
         defer { isLoading = false }
 
         var uid = ""
         var accessToken = ""
+        var refreshToken: String?
         do {
             let payload = SignUpPayload(email: cleanEmail, password: cleanPass,
                                         data: .init(name: cleanName))
@@ -189,17 +249,30 @@ final class AuthManager: ObservableObject {
                                              jsonBody: JSONEncoder().encode(payload))
             if let response = try? JSONDecoder().decode(AuthResponse.self, from: data) {
                 accessToken = response.accessToken ?? ""
+                refreshToken = response.refreshToken
                 uid = response.user?.id ?? response.id ?? ""
             }
         } catch let error as SupabaseError {
-            // Already registered ho to bhi direct session (Android parity),
-            // baaki errors friendly message me badlo.
-            if !error.bodyContains("already registered") && !error.bodyContains("User already exists") {
-                if error.bodyContains("Password should be at least") {
-                    throw fail("Password must be at least 6 characters.")
+            if error.bodyContains("already registered")
+                || error.bodyContains("User already exists") {
+                // Account pehle se hai: bina password verify kiye session
+                // mat do (pehle fake uid wala session ban jata tha, isse
+                // buy kiye course bhi nahi dikhte the). Asli login try
+                // karo — password sahi ho to asli uid ke saath login,
+                // galat ho to saaf error.
+                do {
+                    return try await signIn(email: cleanEmail,
+                                            password: cleanPass)
+                } catch {
+                    throw fail("Incorrect password or account not found. Please verify or Sign Up.")
                 }
-                throw fail("Invalid email address")
             }
+            if error.bodyContains("Password should be at least") {
+                throw fail("Password must be at least 6 characters.")
+            }
+            throw fail("Invalid email address")
+        } catch let error as URLError {
+            throw fail(networkMessage(error))
         }
 
         if uid.isEmpty {
@@ -209,7 +282,8 @@ final class AuthManager: ObservableObject {
         await saveUserToSupabase(user)
         saveDeviceSession(user: user)
         saveSession(user: user, role: .student,
-                    token: accessToken.isEmpty ? "sb_student_session" : accessToken)
+                    token: accessToken.isEmpty ? "sb_student_session" : accessToken,
+                    refreshToken: refreshToken)
         return user
     }
 
@@ -218,7 +292,8 @@ final class AuthManager: ObservableObject {
     @discardableResult
     func signInWithGoogle(email: String, name: String = "",
                           supabaseUserId: String = "",
-                          accessToken: String = "") async throws -> AppUser {
+                          accessToken: String = "",
+                          refreshToken: String? = nil) async throws -> AppUser {
         let cleanEmail = email.trimmingCharacters(in: .whitespaces).lowercased()
         guard !cleanEmail.isEmpty else {
             throw fail("Google account email is required")
@@ -238,7 +313,8 @@ final class AuthManager: ObservableObject {
         }
         await saveUserToSupabase(user)
         saveSession(user: user, role: isAdminUser ? .admin : .student,
-                    token: accessToken.isEmpty ? "google_session_\(user.uid)" : accessToken)
+                    token: accessToken.isEmpty ? "google_session_\(user.uid)" : accessToken,
+                    refreshToken: refreshToken)
         return user
     }
 
@@ -264,8 +340,12 @@ final class AuthManager: ObservableObject {
         components?.queryItems = [
             URLQueryItem(name: "provider", value: "google"),
             URLQueryItem(name: "redirect_to", value: redirect),
-            // Har baar account chooser dikhe, auto-select na ho
-            URLQueryItem(name: "query_params", value: "prompt=select_account")
+            // Har baar account chooser dikhe, auto-select na ho.
+            // NOTE: prompt seedha query item hai — pehle
+            // query_params=prompt=select_account bheja ja raha tha jo
+            // Google tak as-is pahunchta tha aur chooser force nahi
+            // hota tha (live redirect se verify kiya).
+            URLQueryItem(name: "prompt", value: "select_account")
         ]
         guard let authURL = components?.url else {
             throw fail("Google login start nahi ho paya")
@@ -304,9 +384,16 @@ final class AuthManager: ObservableObject {
             }
         }
 
-        // Callback fragment me access_token aata hai (implicit flow)
-        let fragment = callbackURL.fragment ?? ""
+        // Callback fragment me access_token aata hai (implicit flow);
+        // error kabhi query me bhi aata hai, dono parse karo.
         var params: [String: String] = [:]
+        if let queryItems = URLComponents(url: callbackURL,
+                                          resolvingAgainstBaseURL: false)?.queryItems {
+            for item in queryItems {
+                params[item.name] = item.value ?? ""
+            }
+        }
+        let fragment = callbackURL.fragment ?? ""
         for pair in fragment.split(separator: "&") {
             let parts = pair.split(separator: "=", maxSplits: 1)
             if parts.count == 2 {
@@ -333,7 +420,8 @@ final class AuthManager: ObservableObject {
             ?? profile.userMetadata?.name ?? ""
         return try await signInWithGoogle(
             email: email, name: name,
-            supabaseUserId: profile.id, accessToken: accessToken)
+            supabaseUserId: profile.id, accessToken: accessToken,
+            refreshToken: params["refresh_token"])
     }
 
     private struct GoogleProfile: Decodable {
@@ -375,7 +463,7 @@ final class AuthManager: ObservableObject {
     // MARK: - Session
 
     func logout() {
-        for key in ["user_uid", "user_email", "user_name", "user_role", "access_token"] {
+        for key in ["user_uid", "user_email", "user_name", "user_role", "access_token", "refresh_token"] {
             defaults.removeObject(forKey: key)
         }
         client.accessToken = nil
@@ -402,14 +490,78 @@ final class AuthManager: ObservableObject {
                               role: savedRole == .admin ? "admin" : "student")
         role = savedRole
         applyAccessToken(defaults.string(forKey: "access_token"))
+        // Access token ~1 ghante me expire ho jata hai; refresh token
+        // se naya le lo, warna login dikhta rehta tha par saari data
+        // requests 401 dene lagti thin.
+        Task { await refreshSessionIfNeeded() }
     }
 
-    private func saveSession(user: AppUser, role: UserRole, token: String) {
+    /// JWT ka exp claim padho (base64url payload).
+    private func tokenExpiry(_ token: String?) -> Date? {
+        guard let token else { return nil }
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        var base64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        guard let data = Data(base64Encoded: base64),
+              let json = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let exp = json["exp"] as? TimeInterval else { return nil }
+        return Date(timeIntervalSince1970: exp)
+    }
+
+    func refreshSessionIfNeeded() async {
+        guard currentUser != nil, role != .admin else { return }
+        let savedToken = defaults.string(forKey: "access_token")
+        if let expiry = tokenExpiry(savedToken),
+           expiry.timeIntervalSinceNow > 300 {
+            return // token abhi valid hai
+        }
+        guard let refreshToken = defaults.string(forKey: "refresh_token"),
+              !refreshToken.isEmpty else {
+            // Refresh token hi nahi (purana session): expired JWT
+            // header me mat bhejo, anon key se data chalega aur
+            // local login bana rahega (Android parity).
+            if tokenExpiry(savedToken) != nil {
+                client.accessToken = nil
+            }
+            return
+        }
+        do {
+            let payload = RefreshPayload(refreshToken: refreshToken)
+            // Auth endpoint par purana expired token mat bhejo
+            client.accessToken = nil
+            let data = try await client.post(
+                "/auth/v1/token?grant_type=refresh_token",
+                jsonBody: JSONEncoder().encode(payload))
+            let response = try JSONDecoder().decode(AuthResponse.self, from: data)
+            if let newToken = response.accessToken, !newToken.isEmpty {
+                defaults.set(newToken, forKey: "access_token")
+                if let newRefresh = response.refreshToken, !newRefresh.isEmpty {
+                    defaults.set(newRefresh, forKey: "refresh_token")
+                }
+                applyAccessToken(newToken)
+            }
+        } catch {
+            // Refresh fail: anon fallback, local session rehne do
+            client.accessToken = nil
+        }
+    }
+
+    private func saveSession(user: AppUser, role: UserRole, token: String,
+                             refreshToken: String? = nil) {
         defaults.set(user.uid, forKey: "user_uid")
         defaults.set(user.email, forKey: "user_email")
         defaults.set(user.name, forKey: "user_name")
         defaults.set(role.rawValue, forKey: "user_role")
         defaults.set(token, forKey: "access_token")
+        if let refreshToken, !refreshToken.isEmpty {
+            defaults.set(refreshToken, forKey: "refresh_token")
+        } else {
+            defaults.removeObject(forKey: "refresh_token")
+        }
         currentUser = user
         self.role = role
         errorMessage = nil
@@ -477,6 +629,13 @@ private struct SignUpPayload: Encodable {
     var data: Metadata
 }
 
+private struct RefreshPayload: Encodable {
+    var refreshToken: String
+    enum CodingKeys: String, CodingKey {
+        case refreshToken = "refresh_token"
+    }
+}
+
 private struct ResendPayload: Encodable {
     var type: String
     var email: String
@@ -502,12 +661,14 @@ private struct AuthResponse: Decodable {
         }
     }
     var accessToken: String?
+    var refreshToken: String?
     var user: AuthUser?
     /// Signup response kabhi seedha user object hota hai (Android bhi aise padhta hai)
     var id: String?
     enum CodingKeys: String, CodingKey {
         case user, id
         case accessToken = "access_token"
+        case refreshToken = "refresh_token"
     }
 }
 

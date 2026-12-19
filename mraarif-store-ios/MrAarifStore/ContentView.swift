@@ -185,6 +185,14 @@ struct ContentView: View {
         .onChange(of: repository.adminEmails) { records in
             auth.setDynamicAdminEmails(records.map(\.email))
         }
+        // Keyboard: tab change, detail push/pop (back), admin switch
+        // aur notification sheet par band ho jaye; scroll karne par
+        // bhi (andar ke saare ScrollViews par apply hota hai).
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: selectedTab) { _ in KeyboardDismisser.dismiss() }
+        .onChange(of: coveredTabs) { _ in KeyboardDismisser.dismiss() }
+        .onChange(of: auth.isAdmin) { _ in KeyboardDismisser.dismiss() }
+        .onChange(of: showNotifications) { _ in KeyboardDismisser.dismiss() }
     }
 
     // MARK: - Student shell (header + content + floating dock)
@@ -343,6 +351,7 @@ struct ContentView: View {
 
     private func switchTab(_ tab: StudentTab) {
         guard tab != selectedTab else { return }
+        KeyboardDismisser.dismiss()
         // Liquid spring: dock pill morph + label + content crossfade
         // sab ek hi animation me chalte hain.
         withAnimation(.spring(response: 0.45, dampingFraction: 0.78)) {

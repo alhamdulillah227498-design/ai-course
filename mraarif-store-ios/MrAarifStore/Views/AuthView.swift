@@ -63,6 +63,7 @@ struct AuthView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AppTheme.background)
+        .dismissKeyboardOnDisappear()
         .onChange(of: auth.currentUser) { user in
             if user != nil && !embedded {
                 dismiss()

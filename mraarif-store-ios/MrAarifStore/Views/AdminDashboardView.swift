@@ -123,6 +123,10 @@ struct AdminDashboardView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: selectedSection) { _ in KeyboardDismisser.dismiss() }
+            .onChange(of: drawerOpen) { _ in KeyboardDismisser.dismiss() }
+            .dismissKeyboardOnDisappear()
             .task {
                 await repository.refreshAdminData()
             }

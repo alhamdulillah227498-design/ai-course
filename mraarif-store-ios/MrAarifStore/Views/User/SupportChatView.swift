@@ -39,6 +39,7 @@ struct SupportChatView: View {
             }
         }
         .background(AppTheme.background)
+        .dismissKeyboardOnDisappear()
         .navigationBarHidden(true)
         .sheet(isPresented: $showAuth) {
             AuthView()
@@ -57,6 +58,7 @@ struct SupportChatView: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             Button {
+                KeyboardDismisser.dismiss()
                 dismiss()
             } label: {
                 Image(systemName: "arrow.left")

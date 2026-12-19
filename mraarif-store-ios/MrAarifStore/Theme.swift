@@ -515,3 +515,25 @@ extension View {
         shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
     }
 }
+
+// MARK: - Keyboard dismiss
+//
+// Back navigation / tab change / sheet dismiss par keyboard open reh
+// jata tha. Ye helper har jagah se first responder resign karta hai;
+// scroll par band karne ke liye root par scrollDismissesKeyboard lagta
+// hai (ContentView/AdminDashboard), jo andar ke saare ScrollViews par
+// environment se apply hota hai.
+enum KeyboardDismisser {
+    static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil, from: nil, for: nil)
+    }
+}
+
+extension View {
+    /// Screen/sheet band hote hi keyboard bhi band.
+    func dismissKeyboardOnDisappear() -> some View {
+        onDisappear { KeyboardDismisser.dismiss() }
+    }
+}

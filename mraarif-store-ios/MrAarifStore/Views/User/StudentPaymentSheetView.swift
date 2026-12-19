@@ -209,6 +209,7 @@ struct StudentPaymentSheetView: View {
             .padding(20)
         }
         .background(AppTheme.background)
+        .dismissKeyboardOnDisappear()
         .presentationDetents([.large])
         .onAppear {
             appliedDiscount = initialDiscount

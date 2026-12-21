@@ -130,6 +130,17 @@ struct WebView: UIViewRepresentable {
           } catch(e){}
           // Anchor download path (blob/data/http): capture phase me roko.
           document.addEventListener('click', function(e){
+            // Download Skill File (.zip): site CORS fetch Drive/Archive par
+            // fail hota hai - native download seedha bridge se.
+            var sdb = e.target && e.target.closest ? e.target.closest('#skillDlBtn') : null;
+            if (sdb && typeof detailPrompt !== 'undefined' && detailPrompt && detailPrompt.skillZip) {
+              e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+              var zu = String(detailPrompt.skillZip).trim();
+              var zn = (typeof skillZipFilename === 'function')
+                ? skillZipFilename(detailPrompt, zu) : 'skill-file.zip';
+              post({kind:'url', name:zn, url:zu});
+              return;
+            }
             var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
             if (!a) return;
             var href = a.getAttribute('href') || '';
@@ -147,7 +158,9 @@ struct WebView: UIViewRepresentable {
               try { sendBlob(dataUriToBlob(href), name); } catch(err){}
             } else if (/^https?:\\/\\//i.test(href)) {
               e.preventDefault(); e.stopPropagation();
-              fetch(href, {mode:'cors', credentials:'omit'})
+              (/\.(zip|md|pdf|txt|json)([?#]|$)/i.test(href)
+                ? Promise.reject(new Error('native'))
+                : fetch(href, {mode:'cors', credentials:'omit'}))
                 .then(function(r){ if (!r.ok) throw new Error('fetch'); return r.blob(); })
                 .then(function(b){ return sendBlob(b, name); })
                 .catch(function(){ post({kind:'url', name:name, url:href}); });
@@ -215,7 +228,7 @@ struct WebView: UIViewRepresentable {
         webView.scrollView.delaysContentTouches = false
         webView.scrollView.canCancelContentTouches = true
         webView.scrollView.panGestureRecognizer.delaysTouchesBegan = false
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.3"
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.4"
 
         let refresh = UIRefreshControl()
         refresh.tintColor = .red
@@ -282,6 +295,12 @@ struct WebView: UIViewRepresentable {
             let externalSchemes: Set<String> = ["upi", "phonepe", "gpay", "tez", "paytmmp", "paytm", "bhim", "tel", "sms", "mailto", "whatsapp"]
             if externalSchemes.contains(scheme) {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                decisionHandler(.cancel); return
+            }
+            let lowerPath = url.path.lowercased()
+            if ["zip","md","pdf","txt","json"].contains((lowerPath as NSString).pathExtension)
+                || url.absoluteString.contains("export=download") {
+                downloadDirect(url: url, name: url.lastPathComponent.isEmpty ? "download" : url.lastPathComponent)
                 decisionHandler(.cancel); return
             }
             if navigationAction.shouldPerformDownload {
@@ -453,6 +472,7 @@ struct WebView: UIViewRepresentable {
                 case "image/webp": ext = "webp"
                 case "image/gif": ext = "gif"
                 case "application/pdf": ext = "pdf"
+                case "application/zip", "application/x-zip-compressed": ext = "zip"
                 case "text/plain": ext = "txt"
                 default: ext = ""
                 }

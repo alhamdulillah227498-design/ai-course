@@ -16,8 +16,14 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            // Full-screen edge-to-edge: WebView notch/status-bar se
+            // home-indicator tak poori screen bhare, neeche khali
+            // gap na bache. Site viewport-fit=cover + env(safe-area-*)
+            // padding use karti hai, aur WebView.swift header/body ke
+            // liye safe-area-top padding inject karta hai taaki title
+            // notch ke neeche na ghuse.
             WebView(model: model)
-                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea()
 
             if model.progress > 0 && model.progress < 0.95 && !showSplash {
                 VStack {
@@ -46,6 +52,7 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black)
+                .ignoresSafeArea()
             }
 
             if showSplash {

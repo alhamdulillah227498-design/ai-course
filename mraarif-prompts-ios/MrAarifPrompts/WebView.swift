@@ -71,14 +71,23 @@ struct WebView: UIViewRepresentable {
         let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         config.userContentController.addUserScript(script)
 
-        // Smoothness CSS: tap highlight/delay hatayo, scroll ko native
-        // momentum par rakho, images ko async decode hint do.
+        // Smoothness + full-screen CSS: tap highlight/delay hatayo,
+        // scroll native momentum par, aur edge-to-edge layout me
+        // header/body ko notch (safe-area-top) ke neeche rakho jabki
+        // page ka background home-indicator tak bhare — neeche khali
+        // gap na bache. Site pehle se viewport-fit=cover aur
+        // env(safe-area-inset-bottom) padding use karti hai.
         let smoothJS = """
         (function(){
           var s = document.createElement('style');
           s.textContent = '*{-webkit-tap-highlight-color:transparent}' +
-            'html{-webkit-text-size-adjust:100%}' +
-            'body{overscroll-behavior-y:none}' +
+            'html{-webkit-text-size-adjust:100%;min-height:100dvh}' +
+            'body{overscroll-behavior-y:none;min-height:100dvh;' +
+            'padding-top:calc(94px + env(safe-area-inset-top,0px))!important}' +
+            'header{padding-top:calc(10px + env(safe-area-inset-top,0px))!important}' +
+            '@media(max-width:719px){' +
+            'body{padding-top:calc(80px + env(safe-area-inset-top,0px))!important}' +
+            'header{padding-top:calc(8px + env(safe-area-inset-top,0px))!important}}' +
             'img{content-visibility:auto}';
           (document.head || document.documentElement).appendChild(s);
         })();
@@ -91,13 +100,23 @@ struct WebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        // Full-screen: koi automatic safe-area inset nahi, WebView
+        // poori screen (notch se home-indicator tak) bharta hai.
+        // Content ki safe-area padding site CSS env() se handle hoti
+        // hai, isliye neeche khali patti nahi bachegi.
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.contentInset = .zero
         webView.scrollView.scrollIndicatorInsets = .zero
+        webView.scrollView.verticalScrollIndicatorInsets = .zero
+        webView.scrollView.horizontalScrollIndicatorInsets = .zero
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         // Opaque rakho: transparent WebView har frame me extra
         // compositing karta hai, yahi sabse bada scroll-lag cause tha.
+        // Background site ke default dark theme (#000) jaisa, taaki
+        // overscroll/home-indicator area me alag rang ki patti na dikhe.
         webView.backgroundColor = .black
         webView.isOpaque = true
+        webView.underPageBackgroundColor = .black
         webView.scrollView.backgroundColor = .black
         webView.scrollView.isOpaque = true
         // Native momentum scroll, bounce-lag nahi.
@@ -109,7 +128,7 @@ struct WebView: UIViewRepresentable {
         webView.scrollView.delaysContentTouches = false
         webView.scrollView.canCancelContentTouches = true
         webView.scrollView.panGestureRecognizer.delaysTouchesBegan = false
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.0"
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.2"
 
         let refresh = UIRefreshControl()
         refresh.tintColor = .red

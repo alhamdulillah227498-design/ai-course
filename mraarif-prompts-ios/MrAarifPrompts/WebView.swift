@@ -42,33 +42,120 @@ struct WebView: UIViewRepresentable {
         config.selectionGranularity = .dynamic
         config.ignoresViewportScaleLimits = false
 
-        // Blob/data download bridge: site ke .md skill file aur reference
-        // image downloads blob URL se hote hain, unhe native share sheet
-        // se save karne ke liye intercept karo.
+        // Download bridge (v1.3 fix): site iOS par skill .md aur
+        // reference image ke liye navigator.share({files}) try karti
+        // hai, warna blob: anchor download. WKWebView me dono hi
+        // reliable nahi hain (share aksar unavailable/fail, blob
+        // anchor chup-chaap kuch nahi karta) — isliye dono ko yahin
+        // intercept karke file native share sheet ko bhejte hain.
+        // Script atDocumentStart par hai taaki page ke apne code se
+        // pehle share/createObjectURL wrap ho jaye. Badi image ke
+        // liye data chunks me jata hai.
         let bridgeJS = """
         (function(){
           if (window.__mrDownloadBridge) return;
           window.__mrDownloadBridge = true;
-          document.addEventListener('click', function(e){
-            var a = e.target.closest ? e.target.closest('a[download]') : null;
-            if (!a) return;
-            var href = a.getAttribute('href') || '';
-            if (href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
-            e.preventDefault(); e.stopPropagation();
-            var name = a.getAttribute('download') || 'download';
-            fetch(href).then(function(r){ return r.blob(); }).then(function(blob){
+          var blobs = {};
+          var seq = 0;
+          var origCreate = URL.createObjectURL.bind(URL);
+          var origRevoke = URL.revokeObjectURL.bind(URL);
+          URL.createObjectURL = function(obj){
+            var u = origCreate(obj);
+            try { if (obj instanceof Blob) blobs[u] = obj; } catch(e){}
+            return u;
+          };
+          URL.revokeObjectURL = function(u){
+            setTimeout(function(){ delete blobs[u]; }, 120000);
+            return origRevoke(u);
+          };
+          function post(msg){
+            try { window.webkit.messageHandlers.mrDownload.postMessage(msg); } catch(e){}
+          }
+          function sendBlob(blob, name){
+            return new Promise(function(resolve, reject){
+              var id = 'dl' + (++seq) + '-' + Date.now();
               var reader = new FileReader();
+              reader.onerror = function(){ reject(new Error('read failed')); };
               reader.onloadend = function(){
-                window.webkit.messageHandlers.mrDownload.postMessage({
-                  name: name, type: blob.type || '', data: reader.result
-                });
+                var dataURL = String(reader.result || '');
+                var comma = dataURL.indexOf(',');
+                var b64 = comma >= 0 ? dataURL.slice(comma + 1) : '';
+                var CH = 524288;
+                var total = Math.max(1, Math.ceil(b64.length / CH));
+                post({kind:'start', id:id, name:name || 'download',
+                      type:blob.type || '', size:blob.size || 0, total:total});
+                for (var i = 0; i < total; i++) {
+                  post({kind:'chunk', id:id, index:i,
+                        data:b64.slice(i * CH, (i + 1) * CH)});
+                }
+                post({kind:'end', id:id});
+                resolve();
               };
               reader.readAsDataURL(blob);
-            }).catch(function(){});
+            });
+          }
+          function dataUriToBlob(uri){
+            var comma = uri.indexOf(',');
+            var meta = uri.slice(5, comma), data = uri.slice(comma + 1);
+            var type = meta.split(';')[0] || 'application/octet-stream';
+            var bin = /;base64/i.test(meta) ? atob(data.replace(/\\s/g,''))
+                                             : decodeURIComponent(data);
+            var bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i) & 255;
+            return new Blob([bytes], {type:type});
+          }
+          // Site ka iOS path: navigator.share({files:[file]}) — native
+          // share sheet se save karwao, WKWebView ke share par bharosa nahi.
+          var origShare = navigator.share ? navigator.share.bind(navigator) : null;
+          var origCanShare = navigator.canShare ? navigator.canShare.bind(navigator) : null;
+          try {
+            Object.defineProperty(navigator, 'canShare', {
+              configurable:true,
+              value:function(data){
+                if (data && data.files && data.files.length) return true;
+                return origCanShare ? origCanShare(data) : false;
+              }
+            });
+            Object.defineProperty(navigator, 'share', {
+              configurable:true,
+              value:function(data){
+                if (data && data.files && data.files.length) {
+                  var f = data.files[0];
+                  return sendBlob(f, f.name || 'download');
+                }
+                if (origShare) return origShare(data);
+                return Promise.reject(new Error('share unavailable'));
+              }
+            });
+          } catch(e){}
+          // Anchor download path (blob/data/http): capture phase me roko.
+          document.addEventListener('click', function(e){
+            var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+            if (!a) return;
+            var href = a.getAttribute('href') || '';
+            if (!href) return;
+            var name = a.getAttribute('download') || 'download';
+            if (href.indexOf('blob:') === 0) {
+              e.preventDefault(); e.stopPropagation();
+              var blob = blobs[href] || blobs[a.href];
+              if (blob) { sendBlob(blob, name); return; }
+              fetch(href).then(function(r){ return r.blob(); })
+                .then(function(b){ return sendBlob(b, name); })
+                .catch(function(){ post({kind:'url', name:name, url:href}); });
+            } else if (href.indexOf('data:') === 0) {
+              e.preventDefault(); e.stopPropagation();
+              try { sendBlob(dataUriToBlob(href), name); } catch(err){}
+            } else if (/^https?:\\/\\//i.test(href)) {
+              e.preventDefault(); e.stopPropagation();
+              fetch(href, {mode:'cors', credentials:'omit'})
+                .then(function(r){ if (!r.ok) throw new Error('fetch'); return r.blob(); })
+                .then(function(b){ return sendBlob(b, name); })
+                .catch(function(){ post({kind:'url', name:name, url:href}); });
+            }
           }, true);
         })();
         """
-        let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(script)
 
         // Smoothness + full-screen CSS: tap highlight/delay hatayo,
@@ -128,7 +215,7 @@ struct WebView: UIViewRepresentable {
         webView.scrollView.delaysContentTouches = false
         webView.scrollView.canCancelContentTouches = true
         webView.scrollView.panGestureRecognizer.delaysTouchesBegan = false
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.2"
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.3"
 
         let refresh = UIRefreshControl()
         refresh.tintColor = .red
@@ -151,7 +238,15 @@ struct WebView: UIViewRepresentable {
         let model: WebViewModel
         var refreshControl: UIRefreshControl?
         private var progressObservation: NSKeyValueObservation?
-        private var downloadDestination: URL?
+        private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+        private struct PendingDownload {
+            var name: String
+            var type: String
+            var size: Int
+            var total: Int
+            var chunks: [Int: String] = [:]
+        }
+        private var pendingDownloads: [String: PendingDownload] = [:]
 
         init(model: WebViewModel) { self.model = model }
 
@@ -189,13 +284,12 @@ struct WebView: UIViewRepresentable {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
                 decisionHandler(.cancel); return
             }
+            if navigationAction.shouldPerformDownload {
+                decisionHandler(.download); return
+            }
             if scheme != "http" && scheme != "https" && scheme != "blob" && scheme != "data" && scheme != "about" {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
                 decisionHandler(.cancel); return
-            }
-
-            if navigationAction.shouldPerformDownload {
-                decisionHandler(.download); return
             }
 
             let host = (url.host ?? "").lowercased()
@@ -294,25 +388,118 @@ struct WebView: UIViewRepresentable {
             return nil
         }
 
-        // MARK: - Blob download bridge
+        // MARK: - Download bridge (chunked blob/share + direct URL)
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
             guard message.name == "mrDownload",
-                  let body = message.body as? [String: Any],
-                  let name = body["name"] as? String,
-                  let dataURL = body["data"] as? String,
-                  let comma = dataURL.firstIndex(of: ",") else { return }
-            let base64 = String(dataURL[dataURL.index(after: comma)...])
-            guard let data = Data(base64Encoded: base64) else { return }
-            let safeName = name.replacingOccurrences(of: "/", with: "-")
-            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+                  let body = message.body as? [String: Any] else { return }
+            let kind = body["kind"] as? String ?? ""
+            switch kind {
+            case "start":
+                guard let id = body["id"] as? String else { return }
+                pendingDownloads[id] = PendingDownload(
+                    name: body["name"] as? String ?? "download",
+                    type: body["type"] as? String ?? "",
+                    size: (body["size"] as? NSNumber)?.intValue ?? 0,
+                    total: max(1, (body["total"] as? NSNumber)?.intValue ?? 1))
+            case "chunk":
+                guard let id = body["id"] as? String,
+                      let index = (body["index"] as? NSNumber)?.intValue,
+                      let data = body["data"] as? String,
+                      pendingDownloads[id] != nil else { return }
+                pendingDownloads[id]?.chunks[index] = data
+            case "end":
+                guard let id = body["id"] as? String,
+                      let pending = pendingDownloads.removeValue(forKey: id) else { return }
+                var base64 = ""
+                base64.reserveCapacity(pending.chunks.values.reduce(0) { $0 + $1.count })
+                for i in 0..<pending.total {
+                    guard let part = pending.chunks[i] else { return }
+                    base64 += part
+                }
+                guard let data = Data(base64Encoded: base64), !data.isEmpty else { return }
+                saveAndShare(data: data, name: pending.name, type: pending.type)
+            case "url":
+                // CORS se fetch fail hua http(s) file: native download.
+                guard let urlString = body["url"] as? String,
+                      let url = URL(string: urlString),
+                      url.scheme == "http" || url.scheme == "https" else { return }
+                downloadDirect(url: url, name: body["name"] as? String ?? "download")
+            default:
+                // Legacy single-message format (name + data URL).
+                guard let name = body["name"] as? String,
+                      let dataURL = body["data"] as? String,
+                      let comma = dataURL.firstIndex(of: ","),
+                      let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+                      !data.isEmpty else { return }
+                saveAndShare(data: data, name: name, type: body["type"] as? String ?? "")
+            }
+        }
+
+        private func safeFilename(_ name: String, type: String) -> String {
+            var safe = name
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: "\\", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if safe.isEmpty { safe = "download" }
+            if (safe as NSString).pathExtension.isEmpty {
+                let ext: String
+                switch type.lowercased().split(separator: ";").first.map(String.init) ?? "" {
+                case "text/markdown", "text/x-markdown": ext = "md"
+                case "image/jpeg", "image/jpg": ext = "jpg"
+                case "image/png": ext = "png"
+                case "image/webp": ext = "webp"
+                case "image/gif": ext = "gif"
+                case "application/pdf": ext = "pdf"
+                case "text/plain": ext = "txt"
+                default: ext = ""
+                }
+                if !ext.isEmpty { safe += "." + ext }
+            }
+            return safe
+        }
+
+        private func uniqueDestination(name: String, type: String = "") -> URL {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mr-downloads-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent(safeFilename(name, type: type))
+        }
+
+        private func saveAndShare(data: Data, name: String, type: String) {
+            let dest = uniqueDestination(name: name, type: type)
             do {
                 try data.write(to: dest, options: .atomic)
                 presentShare(for: dest)
             } catch {
-                // ignore
+                // ignore: share sheet hi save ka rasta hai
             }
+        }
+
+        private func downloadDirect(url: URL, name: String) {
+            let task = URLSession.shared.downloadTask(with: url) { [weak self] tempURL, response, _ in
+                guard let self, let tempURL else { return }
+                var filename = name
+                if (filename as NSString).pathExtension.isEmpty,
+                   let suggested = response?.suggestedFilename,
+                   !(suggested as NSString).pathExtension.isEmpty {
+                    filename += "." + (suggested as NSString).pathExtension
+                }
+                let dest = self.uniqueDestination(name: filename,
+                                                  type: response?.mimeType ?? "")
+                do {
+                    try FileManager.default.moveItem(at: tempURL, to: dest)
+                    self.presentShare(for: dest)
+                } catch {
+                    if let data = try? Data(contentsOf: tempURL) {
+                        self.saveAndShare(data: data, name: filename,
+                                          type: response?.mimeType ?? "")
+                    }
+                }
+            }
+            task.resume()
         }
 
         // MARK: - WKDownload
@@ -329,32 +516,55 @@ struct WebView: UIViewRepresentable {
                       decideDestinationUsing response: URLResponse,
                       suggestedFilename: String,
                       completionHandler: @escaping (URL?) -> Void) {
-            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(suggestedFilename)
-            try? FileManager.default.removeItem(at: dest)
-            downloadDestination = dest
+            let dest = uniqueDestination(name: suggestedFilename,
+                                         type: response.mimeType ?? "")
+            downloadDestinations[ObjectIdentifier(download)] = dest
             completionHandler(dest)
         }
 
         func downloadDidFinish(_ download: WKDownload) {
-            if let dest = downloadDestination {
+            if let dest = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)),
+               FileManager.default.fileExists(atPath: dest.path) {
                 presentShare(for: dest)
             }
         }
 
-        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {}
+        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+        }
 
         // MARK: - Share sheet
 
-        func presentShare(for fileURL: URL) {
+        func presentShare(for fileURL: URL, attempt: Int = 0) {
             DispatchQueue.main.async {
-                guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-                      let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+                let scenes = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                let scene = scenes.first(where: { $0.activationState == .foregroundActive })
+                    ?? scenes.first
+                guard let root = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                        ?? scene?.windows.first?.rootViewController else {
+                    if attempt < 5 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            self.presentShare(for: fileURL, attempt: attempt + 1)
+                        }
+                    }
+                    return
+                }
                 var top = root
                 while let presented = top.presentedViewController { top = presented }
+                // Koi aur sheet khuli ho to thoda ruk kar dobara try karo,
+                // warna present chup-chaap fail ho jata hai.
+                if top !== root && attempt < 5 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        self.presentShare(for: fileURL, attempt: attempt + 1)
+                    }
+                    return
+                }
                 let sheet = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
                 if let pop = sheet.popoverPresentationController {
                     pop.sourceView = top.view
                     pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+                    pop.permittedArrowDirections = []
                 }
                 top.present(sheet, animated: true)
             }

@@ -6,6 +6,9 @@ final class WebViewModel: ObservableObject {
     @Published var progress: Double = 0
     @Published var loadFailed = false
     @Published var didFinishFirstLoad = false
+    // Splash first paint (didCommit) par hi hide ho, poora page
+    // (images/fonts) load hone ka wait na kare.
+    @Published var didCommitFirstLoad = false
     weak var webView: WKWebView?
 
     func reload() {
@@ -27,9 +30,17 @@ struct WebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.allowsAirPlayForMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        // Persistent store: cache/cookies/login bane rahein, dobara
+        // khulne par page cache se fast paint ho.
         config.websiteDataStore = .default()
+        // Incremental rendering ON rakho taaki first paint jaldi aaye.
+        config.suppressesIncrementalRendering = false
+        config.dataDetectorTypes = []
+        config.selectionGranularity = .dynamic
+        config.ignoresViewportScaleLimits = false
 
         // Blob/data download bridge: site ke .md skill file aur reference
         // image downloads blob URL se hote hain, unhe native share sheet
@@ -59,6 +70,21 @@ struct WebView: UIViewRepresentable {
         """
         let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         config.userContentController.addUserScript(script)
+
+        // Smoothness CSS: tap highlight/delay hatayo, scroll ko native
+        // momentum par rakho, images ko async decode hint do.
+        let smoothJS = """
+        (function(){
+          var s = document.createElement('style');
+          s.textContent = '*{-webkit-tap-highlight-color:transparent}' +
+            'html{-webkit-text-size-adjust:100%}' +
+            'body{overscroll-behavior-y:none}' +
+            'img{content-visibility:auto}';
+          (document.head || document.documentElement).appendChild(s);
+        })();
+        """
+        let smoothScript = WKUserScript(source: smoothJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        config.userContentController.addUserScript(smoothScript)
         config.userContentController.add(context.coordinator, name: "mrDownload")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -66,8 +92,23 @@ struct WebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.contentInset = .zero
+        webView.scrollView.scrollIndicatorInsets = .zero
+        // Opaque rakho: transparent WebView har frame me extra
+        // compositing karta hai, yahi sabse bada scroll-lag cause tha.
         webView.backgroundColor = .black
-        webView.isOpaque = false
+        webView.isOpaque = true
+        webView.scrollView.backgroundColor = .black
+        webView.scrollView.isOpaque = true
+        // Native momentum scroll, bounce-lag nahi.
+        webView.scrollView.decelerationRate = .normal
+        webView.scrollView.alwaysBounceVertical = false
+        webView.scrollView.alwaysBounceHorizontal = false
+        webView.scrollView.bouncesZoom = false
+        // Tap turant register ho, scroll ke liye touch delay na ho.
+        webView.scrollView.delaysContentTouches = false
+        webView.scrollView.canCancelContentTouches = true
+        webView.scrollView.panGestureRecognizer.delaysTouchesBegan = false
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 MrAarifPrompts/1.0"
 
         let refresh = UIRefreshControl()
@@ -78,7 +119,10 @@ struct WebView: UIViewRepresentable {
 
         context.coordinator.observe(webView)
         model.webView = webView
-        webView.load(URLRequest(url: Self.homeURL))
+        var request = URLRequest(url: Self.homeURL)
+        request.cachePolicy = .useProtocolCachePolicy
+        request.timeoutInterval = 30
+        webView.load(request)
         return webView
     }
 
@@ -93,8 +137,16 @@ struct WebView: UIViewRepresentable {
         init(model: WebViewModel) { self.model = model }
 
         func observe(_ webView: WKWebView) {
+            // Progress throttle: har chhote update par SwiftUI re-render
+            // scroll ko laggy karta tha. Sirf bada change publish karo.
             progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
-                DispatchQueue.main.async { self?.model.progress = wv.estimatedProgress }
+                guard let self else { return }
+                let value = wv.estimatedProgress
+                DispatchQueue.main.async {
+                    if value >= 1.0 || abs(value - self.model.progress) >= 0.05 {
+                        self.model.progress = value
+                    }
+                }
             }
         }
 
@@ -184,6 +236,13 @@ struct WebView: UIViewRepresentable {
 
         // MARK: - Load events
 
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            // First paint aa gaya — splash turant hatao.
+            if !model.didCommitFirstLoad {
+                model.didCommitFirstLoad = true
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             refreshControl?.endRefreshing()
             model.loadFailed = false
@@ -200,6 +259,7 @@ struct WebView: UIViewRepresentable {
             if nsError.code != NSURLErrorCancelled && webView.url == nil {
                 model.loadFailed = true
                 model.didFinishFirstLoad = true
+                model.didCommitFirstLoad = true
             }
         }
 

@@ -19,11 +19,12 @@ struct ContentView: View {
             WebView(model: model)
                 .ignoresSafeArea(.container, edges: .bottom)
 
-            if model.progress < 1.0 && !showSplash {
+            if model.progress > 0 && model.progress < 0.95 && !showSplash {
                 VStack {
                     ProgressView(value: model.progress)
                         .progressViewStyle(.linear)
                         .tint(.red)
+                        .animation(nil, value: model.progress)
                     Spacer()
                 }
             }
@@ -66,14 +67,16 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
-        .onReceive(model.$didFinishFirstLoad) { done in
+        .onReceive(model.$didCommitFirstLoad) { done in
             if done {
-                withAnimation(.easeOut(duration: 0.4)) { showSplash = false }
+                withAnimation(.easeOut(duration: 0.25)) { showSplash = false }
             }
         }
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                withAnimation(.easeOut(duration: 0.4)) { showSplash = false }
+            // Safety timeout: network slow ho to bhi splash 3.5s se
+            // zyada na ruke.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                withAnimation(.easeOut(duration: 0.25)) { showSplash = false }
             }
         }
     }

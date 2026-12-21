@@ -1,0 +1,28 @@
+name: MrAarifPrompts
+options:
+  bundleIdPrefix: com.mraarif
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  MrAarifPrompts:
+    type: application
+    platform: iOS
+    sources:
+      - MrAarifPrompts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mraarif.prompts
+        PRODUCT_NAME: MrAarifPrompts
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchStoryboardName: ""
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Save reference images and skill files from MrAarif Prompts"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO

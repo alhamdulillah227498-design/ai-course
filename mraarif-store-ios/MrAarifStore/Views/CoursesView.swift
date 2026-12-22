@@ -607,17 +607,38 @@ struct StudentAndroidHighlightCard: View {
 
 struct StudentAndroidPromptRow: View {
     var body: some View {
-        HStack {
+        // Quiz banner (HomeView quizBanner) jaisa hi card: wahi
+        // lavender gradient, radius 22, padding 18 aur slate border.
+        // Right corner me Quiz ke violet Play button jaisa circular
+        // button, bas play ki jagah arrow — clickable samajh aaye.
+        HStack(spacing: 12) {
             Text("Prompts & Skills")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(AppTheme.textPrimary)
+                .font(.system(size: 17, weight: .heavy))
+                .foregroundStyle(StudentAndroidUI.indigoDarkText)
+                .lineLimit(1)
+                .multilineTextAlignment(.leading)
             Spacer()
+            ZStack {
+                Circle()
+                    .fill(StudentAndroidUI.violet)
+                    .frame(width: 36, height: 36)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+            }
         }
-        .padding(16)
-        .background(AppTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [StudentAndroidUI.lavenderBg,
+                         Color(hex: 0xF3E8FF), .white],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(StudentAndroidUI.slateBorder, lineWidth: 1)
         )
         .contentShape(Rectangle())

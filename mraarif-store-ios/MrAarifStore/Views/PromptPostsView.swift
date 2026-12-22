@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 // MARK: - Swipe-back enabler + tab-root observer
 //
@@ -189,7 +190,93 @@ struct PromptPostsView: View {
     }
 }
 
+
+/// Prompt & Posts (user): MrAarif Prompts website app ke andar
+/// full-screen khulti hai — koi heading/header nahi, external
+/// browser nahi. Link admin panel se badla ja sakta hai
+/// (appSettings.promptPostsUrl, Supabase shared), default
+/// https://mraarifxv.github.io/mraarif-prompts/
 struct StudentPromptPostsListView: View {
+    @EnvironmentObject private var repository: StoreRepository
+
+    private var websiteURL: URL {
+        let raw = repository.appSettings.promptPostsUrl
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: raw),
+           raw.hasPrefix("http://") || raw.hasPrefix("https://") {
+            return url
+        }
+        return URL(string: "https://mraarifxv.github.io/mraarif-prompts/")!
+    }
+
+    var body: some View {
+        PromptsWebsiteWebView(url: websiteURL)
+            .ignoresSafeArea(edges: .bottom)
+            .studentShellHeaderInset()
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden(true)
+    }
+}
+
+struct PromptsWebsiteWebView: UIViewRepresentable {
+    let url: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.load(URLRequest(url: url))
+        context.coordinator.loadedURL = url
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.loadedURL != url {
+            context.coordinator.loadedURL = url
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var loadedURL: URL?
+
+        func webView(_ webView: WKWebView,
+                     decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let target = navigationAction.request.url,
+                  let scheme = target.scheme?.lowercased() else {
+                decisionHandler(.allow)
+                return
+            }
+            if scheme == "http" || scheme == "https" || scheme == "about" {
+                // Website ke saare page app ke andar hi rahenge.
+                decisionHandler(.allow)
+            } else if scheme == "tel" || scheme == "mailto" {
+                UIApplication.shared.open(target)
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+
+        func webView(_ webView: WKWebView,
+                     createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            // target=_blank wale link bhi isi webview me khulen.
+            if let target = navigationAction.request.url {
+                webView.load(URLRequest(url: target))
+            }
+            return nil
+        }
+    }
+}
+
+struct StudentPromptPostsLegacyListView: View {
     @EnvironmentObject private var repository: StoreRepository
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""

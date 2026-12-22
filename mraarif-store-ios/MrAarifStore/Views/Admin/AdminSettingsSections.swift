@@ -614,6 +614,7 @@ struct AdminAppControlsView: View {
                     AdminTextField(label: "App Name", text: $settings.appName)
                     AdminTextField(label: "Logo Image URL", text: $settings.appLogo, placeholder: "https://example.com/logo.png", keyboard: .URL, autocapitalization: .never)
                     AdminTextField(label: "Primary Support Link (Telegram / WhatsApp)", text: $settings.supportLink, keyboard: .URL, autocapitalization: .never)
+                    AdminTextField(label: "Prompt & Posts Link (opens inside app)", text: $settings.promptPostsUrl, placeholder: "https://mraarifxv.github.io/mraarif-prompts/", keyboard: .URL, autocapitalization: .never)
 
                     AdminSupportLinksEditor(links: $settings.supportLinks, style: .compact)
 

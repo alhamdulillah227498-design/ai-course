@@ -320,7 +320,7 @@ struct HomeView: View {
                 VStack(spacing: 10) {
                     ForEach(Array(repository.promptPosts.prefix(2))) { post in
                         NavigationLink {
-                            StudentPromptPostDetailView(post: post)
+                            StudentPromptPostsListView()
                         } label: {
                             StudentAndroidPromptRow(post: post)
                         }
@@ -742,7 +742,7 @@ struct HomeView: View {
                 VStack(spacing: 10) {
                     ForEach(matchedPosts) { post in
                         NavigationLink {
-                            StudentPromptPostDetailView(post: post)
+                            StudentPromptPostsListView()
                         } label: {
                             StudentAndroidPromptRow(post: post,
                                                     searchVariant: true)

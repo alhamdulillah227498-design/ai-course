@@ -676,6 +676,7 @@ struct AppSettings: Codable, Equatable, Hashable {
     var homepageFootline: String = "Empowering Creators Worldwide"
     var homepageFootSubtitle: String = "Start your digital journey with proven courses and premium tools"
     var showHomepageFootline: Bool = true
+    var promptPostsUrl: String = "https://mraarifxv.github.io/mraarif-prompts/"
 }
 
 extension AppSettings {
@@ -687,6 +688,7 @@ extension AppSettings {
         case quizTitle, quizSubtitle, quizDescription, quizBadge
         case featuredCourseIds, supportLinks
         case homepageFootline, homepageFootSubtitle, showHomepageFootline
+        case promptPostsUrl
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -717,6 +719,7 @@ extension AppSettings {
         homepageFootline = c.flexString(.homepageFootline, default: d.homepageFootline)
         homepageFootSubtitle = c.flexString(.homepageFootSubtitle, default: d.homepageFootSubtitle)
         showHomepageFootline = c.flexBool(.showHomepageFootline, default: d.showHomepageFootline)
+        promptPostsUrl = c.flexString(.promptPostsUrl, default: d.promptPostsUrl)
     }
 }
 

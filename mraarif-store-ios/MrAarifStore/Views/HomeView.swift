@@ -305,31 +305,13 @@ struct HomeView: View {
     }
 
     private var promptPostsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            StudentAndroidSectionHeader(
-                title: "Prompt & Posts",
-                badgeText: "AI Prompts",
-                badgeBg: Color(hex: 0xDCFCE7),
-                badgeFg: Color(hex: 0x15803D),
-                allDestination: AnyView(StudentPromptPostsListView())
-            )
-            .padding(.horizontal, 18)
-            if repository.promptPosts.isEmpty {
-                emptyText("No posts available right now.")
-            } else {
-                VStack(spacing: 10) {
-                    ForEach(Array(repository.promptPosts.prefix(2))) { post in
-                        NavigationLink {
-                            StudentPromptPostsListView()
-                        } label: {
-                            StudentAndroidPromptRow(post: post)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 18)
-            }
+        NavigationLink {
+            StudentPromptPostsListView()
+        } label: {
+            StudentAndroidPromptRow()
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 18)
     }
 
     private var appsSection: some View {
@@ -738,18 +720,12 @@ struct HomeView: View {
             }
 
             if !matchedPosts.isEmpty {
-                searchGroupTitle("📝 Prompts & Posts (\(matchedPosts.count))")
-                VStack(spacing: 10) {
-                    ForEach(matchedPosts) { post in
-                        NavigationLink {
-                            StudentPromptPostsListView()
-                        } label: {
-                            StudentAndroidPromptRow(post: post,
-                                                    searchVariant: true)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                NavigationLink {
+                    StudentPromptPostsListView()
+                } label: {
+                    StudentAndroidPromptRow()
                 }
+                .buttonStyle(.plain)
                 .padding(.horizontal, 18)
             }
 

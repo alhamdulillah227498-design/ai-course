@@ -606,60 +606,14 @@ struct StudentAndroidHighlightCard: View {
 // MARK: - Prompt post row (audit §2.8 home / §3.6 search variant)
 
 struct StudentAndroidPromptRow: View {
-    let post: PromptPost
-    /// Search result subtitle variant (§3.6).
-    var searchVariant: Bool = false
-
-    private var copyCount: Int {
-        post.blocks.filter { $0.type == "cctext" }.count
-    }
-
-    private var subtitle: String {
-        if searchVariant {
-            return copyCount > 0
-                ? "\(copyCount) copy prompt\(copyCount == 1 ? "" : "s") • Tap to view"
-                : "Tap to view post"
-        }
-        return "\(copyCount) copy prompt\(copyCount == 1 ? "" : "s")"
-    }
-
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.black)
-                    .frame(width: 42, height: 42)
-                Text(">_" )
-                    .font(.system(size: 16, weight: .heavy))
-                    .foregroundStyle(Color(hex: 0x34D399))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(post.title.isEmpty ? "UNTITLED POST" : post.title.uppercased())
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.leading)
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(Color(hex: 0x10B981))
-                        .frame(width: 6, height: 6)
-                    Text(subtitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0x10B981))
-                    if !searchVariant {
-                        Text("• Tap to view post")
-                            .font(.system(size: 11))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                }
-                .lineLimit(1)
-            }
+        HStack {
+            Text("Prompts & Skills")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(AppTheme.textPrimary)
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(StudentAndroidUI.slateMuted)
         }
-        .padding(14)
+        .padding(16)
         .background(AppTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(

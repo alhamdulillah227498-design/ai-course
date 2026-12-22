@@ -141,6 +141,25 @@ struct WebView: UIViewRepresentable {
               post({kind:'url', name:zn, url:zu});
               return;
             }
+            // Reference image (site ab direct anchor hai): href se native download,
+            // detailRefImages par depend nahi.
+            var btn = e.target && e.target.closest ? e.target.closest('[data-dlidx]') : null;
+            if (btn) {
+              var u = (typeof detailRefImages !== 'undefined' && detailRefImages)
+                ? detailRefImages[parseInt(btn.getAttribute('data-dlidx'), 10)] : null;
+              if (!u) u = btn.getAttribute('href') || btn.href || null;
+              if (u) {
+                e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+                var nm = (btn.getAttribute('data-dlname') || btn.getAttribute('download')
+                  || 'reference-image').replace(/[.][a-z0-9]+$/i, '');
+                if (/^data:/i.test(u)) {
+                  try { sendBlob(dataUriToBlob(u), nm + '.jpg'); } catch(err){}
+                } else {
+                  post({kind:'url', name:nm + '.jpg', url:u});
+                }
+                return;
+              }
+            }
             var a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
             if (!a) return;
             var href = a.getAttribute('href') || '';
@@ -158,7 +177,7 @@ struct WebView: UIViewRepresentable {
               try { sendBlob(dataUriToBlob(href), name); } catch(err){}
             } else if (/^https?:\\/\\//i.test(href)) {
               e.preventDefault(); e.stopPropagation();
-              (/[.](zip|md|pdf|txt|json)([?#]|$)/i.test(href)
+              (/[.](zip|md|pdf|txt|json|jpe?g|png|webp|gif|avif)([?#]|$)/i.test(href)
                 ? Promise.reject(new Error('native'))
                 : fetch(href, {mode:'cors', credentials:'omit'}))
                 .then(function(r){ if (!r.ok) throw new Error('fetch'); return r.blob(); })

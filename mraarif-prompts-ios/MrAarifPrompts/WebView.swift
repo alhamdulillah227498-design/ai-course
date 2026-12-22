@@ -158,7 +158,7 @@ struct WebView: UIViewRepresentable {
               try { sendBlob(dataUriToBlob(href), name); } catch(err){}
             } else if (/^https?:\\/\\//i.test(href)) {
               e.preventDefault(); e.stopPropagation();
-              (/\.(zip|md|pdf|txt|json)([?#]|$)/i.test(href)
+              (/[.](zip|md|pdf|txt|json)([?#]|$)/i.test(href)
                 ? Promise.reject(new Error('native'))
                 : fetch(href, {mode:'cors', credentials:'omit'}))
                 .then(function(r){ if (!r.ok) throw new Error('fetch'); return r.blob(); })

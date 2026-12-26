@@ -288,7 +288,7 @@ private class UniversalPlayerJsBridge(
         return try {
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 10000
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
             conn.inputStream.bufferedReader().readText()
         } catch (e: Exception) { "" }
     }
@@ -3119,14 +3119,21 @@ fun buildUniversalPlayerHtml(
       var api = null, kind = null;
       var rm = u.match(/rumble\.com\/(?:embed\/)?(?:[A-Za-z0-9]+\.)?([A-Za-z0-9]+)/);
       var dm = u.match(/dailymotion\.com\/(?:embed\/)?video\/([A-Za-z0-9]+)/) || u.match(/dai\.ly\/([A-Za-z0-9]+)/);
-      if (u.toLowerCase().includes("rumble.com") && rm) { kind = "rumble"; api = "https://rumble.com/embedJS/u3/?request=video&ver=2&v=" + rm[1]; }
+      if (u.toLowerCase().includes("rumble.com") && rm) { kind = "rumble"; api = "https://rumble.com/embed/" + rm[1] + "/"; }
       else if (dm) { kind = "dailymotion"; api = "https://www.dailymotion.com/player/metadata/video/" + dm[1]; }
       if (!api) { loadGenericIframePlayer(url, startSec); return; }
       try {
         var txt = (window.AndroidBridge && window.AndroidBridge.fetchJson) ? window.AndroidBridge.fetchJson(api) : "";
-        var data = txt ? JSON.parse(txt) : null;
         var hls = null;
-        if (kind === "rumble" && data) {
+        if (kind === "rumble" && txt) {
+          // embedJS Cloudflare block karta hai; embed page HTML me hi
+          // hls-vod playlist URL hota hai, wahi nikalo.
+          var hm = txt.match(/https:\\/\\/rumble\.com\\/hls-vod\\/[^\\"]+?playlist\.m3u8/) || txt.match(/https:\/\/rumble\.com\/hls-vod\/[^"]+?playlist\.m3u8/);
+          if (hm) hls = hm[0].split("\\/").join("/");
+        }
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch(e2) {}
+        if (kind === "rumble" && !hls && data) {
           if (data.u && data.u.hls && data.u.hls.url) hls = data.u.hls.url;
           else if (data.ua && data.ua.hls) { var ks = Object.keys(data.ua.hls); if (ks.length) hls = data.ua.hls[ks[0]].url; }
           if (!hls && data.ua && data.ua.mp4) { var mk = Object.keys(data.ua.mp4); if (mk.length) { loadDirectVideoPlayer(data.ua.mp4[mk[mk.length-1]].url, startSec); return; } }

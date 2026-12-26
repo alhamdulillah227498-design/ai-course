@@ -2512,6 +2512,7 @@ fun buildUniversalPlayerHtml(
         ytPlayer = null;
       }
       window.onmessage = null;
+      qualities = [];
 
       try {
         var videos = document.querySelectorAll("video");
@@ -3097,10 +3098,15 @@ fun buildUniversalPlayerHtml(
       if (m) return "https://www.dailymotion.com/video/" + m[1];
       m = u.match(/drive\.google\.com\/file\/d\/([^\/\?]+)/);
       if (m) return "https://drive.google.com/file/d/" + m[1] + "/preview";
-      // Rumble: embed link (rumble.com/embed/...) seedha iframe me;
-      // autoplay param jodo agar na ho.
-      if (u.toLowerCase().includes("rumble.com/embed/") && !u.includes("autoplay")) {
-        return u + (u.includes("?") ? "&" : "?") + "autoplay=1";
+      // Rumble: page/share link ko embed me badlo (page iframe me block hota
+      // hai), embed link par autoplay jodo. pub jaise query param rakho.
+      var rumb = u.match(/rumble\.com\/(?:embed\/)?(?:[A-Za-z0-9]+\.)?(v[A-Za-z0-9]+)/i);
+      if (rumb) {
+        var rq = "";
+        var qi = u.indexOf("?");
+        if (qi !== -1) rq = u.substring(qi + 1).split("#")[0];
+        var embed = "https://rumble.com/embed/" + rumb[1] + "/?" + (rq ? rq + "&" : "") + "autoplay=1";
+        return embed;
       }
       return u;
     }
@@ -3127,6 +3133,35 @@ fun buildUniversalPlayerHtml(
       }
     }
 
+    // MP4 quality list (Rumble unlisted) app player me: quality switch
+    // switchArchiveQuality se hota hai, control saare app overlay ke.
+    function loadMp4QualitiesPlayer(list, startSec) {
+      qualities = list;
+      var wrap = document.getElementById("playerWrap");
+      if (!wrap) return;
+      wrap.innerHTML = "";
+      currentVideoEl = document.createElement("video");
+      currentVideoEl.controls = false;
+      currentVideoEl.playsInline = true;
+      currentVideoEl.setAttribute("playsinline", "");
+      currentVideoEl.setAttribute("webkit-playsinline", "");
+      currentVideoEl.preload = "auto";
+      currentVideoEl.autoplay = true;
+      wireVideoElementEvents(currentVideoEl);
+      wrap.appendChild(currentVideoEl);
+      if (window.AndroidBridge && window.AndroidBridge.onAvailableQualities) {
+        window.AndroidBridge.onAvailableQualities(JSON.stringify(list.map(function(q) {
+          return { code: q.label, displayName: q.label, size: q.size || "" };
+        })));
+      }
+      var idx = list.findIndex(function(q) { return q.label === "720p"; });
+      if (idx === -1) idx = list.findIndex(function(q) { return q.label === "480p"; });
+      if (idx === -1) idx = 0;
+      if (startSec > 0) savedCurrentTime = startSec;
+      switchArchiveQuality(idx);
+      if (window.AndroidBridge && window.AndroidBridge.onReady) window.AndroidBridge.onReady();
+    }
+
     // Locked platform player: Rumble/Dailymotion ka sirf stream nikalkar
     // app ke apne HTML5/HLS player me chalao. Platform icon/control/share/
     // browse kuch nahi dikhega, saare control app overlay ke honge.
@@ -3135,7 +3170,12 @@ fun buildUniversalPlayerHtml(
       var api = null, kind = null;
       var rm = u.match(/rumble\.com\/(?:embed\/)?(?:[A-Za-z0-9]+\.)?([A-Za-z0-9]+)/);
       var dm = u.match(/dailymotion\.com\/(?:embed\/)?video\/([A-Za-z0-9]+)/) || u.match(/dai\.ly\/([A-Za-z0-9]+)/);
-      if (u.toLowerCase().includes("rumble.com") && rm) { kind = "rumble"; api = "https://rumble.com/embed/" + rm[1] + "/"; }
+      if (u.toLowerCase().includes("rumble.com") && rm) {
+        kind = "rumble";
+        var rqi = u.indexOf("?");
+        var rqs = rqi !== -1 ? u.substring(rqi).split("#")[0] : "";
+        api = "https://rumble.com/embed/" + rm[1] + "/" + rqs;
+      }
       else if (dm) { kind = "dailymotion"; api = "https://www.dailymotion.com/player/metadata/video/" + dm[1]; }
       if (!api) { loadGenericIframePlayer(url, startSec); return; }
       try {
@@ -3147,6 +3187,25 @@ fun buildUniversalPlayerHtml(
           var normTxt = txt.split("\\/").join("/");
           var hm = normTxt.match(/https:\/\/rumble\.com\/hls-vod\/[^"]+?playlist\.m3u8/);
           if (hm) hls = hm[0];
+          if (!hls) {
+            // Unlisted/naye Rumble video me HLS nahi hota, embed page ke
+            // "ua":{"mp4":{"360":{url},"720":{url}}} se MP4 qualities nikalo
+            // aur app ke apne player + app control se chalao.
+            var mp4s = [];
+            var seenQ = {};
+            var qre = /"(\d{3,4})":\{"url":"(https:[^"]+?\.mp4)"/g;
+            var qm;
+            while ((qm = qre.exec(normTxt)) !== null) {
+              if (!seenQ[qm[1]]) { seenQ[qm[1]] = true; mp4s.push({ label: qm[1] + "p", url: qm[2], size: "" }); }
+            }
+            if (mp4s.length > 0) {
+              mp4s.sort(function(a, b) { return parseInt(b.label) - parseInt(a.label); });
+              loadMp4QualitiesPlayer(mp4s, startSec);
+              return;
+            }
+            var singleMp4 = normTxt.match(/https:[^"]+?\.mp4/);
+            if (singleMp4) { loadDirectVideoPlayer(singleMp4[0], startSec); return; }
+          }
         }
         var data = null;
         try { data = txt ? JSON.parse(txt) : null; } catch(e2) {}
@@ -3355,7 +3414,7 @@ fun buildUniversalPlayerHtml(
     };
 
     window.setQuality = function(q) {
-      if (activeVideoType === "archive" && qualities && qualities.length > 0) {
+      if (qualities && qualities.length > 0 && currentVideoEl && !currentHls) {
         var target = String(q).toLowerCase();
         for (var i = 0; i < qualities.length; i++) {
           if (qualities[i].label.toLowerCase() === target || String(i) === target) {

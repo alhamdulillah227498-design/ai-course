@@ -1,0 +1,77 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+  <!-- Radiating light rays (3 on left, 3 on right) -->
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:pathData="M52,180 L104,196" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:pathData="M38,260 L92,260" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:pathData="M52,340 L104,324" />
+
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:pathData="M460,180 L408,196" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:pathData="M474,260 L420,260" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:pathData="M460,340 L408,324" />
+
+  <!-- Bulb dome & neck outline -->
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="32"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:pathData="M192,364 C166,326 142,274 142,216 C142,153 193,102 256,102 C319,102 370,153 370,216 C370,274 346,326 320,364 Z" />
+
+  <!-- Base screw ribs and contact -->
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="30"
+      android:strokeLineCap="round"
+      android:pathData="M196,408 L316,408" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="30"
+      android:strokeLineCap="round"
+      android:pathData="M212,450 L300,450" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="28"
+      android:strokeLineCap="round"
+      android:pathData="M234,484 C244,494 268,494 278,484" />
+
+  <!-- Bulb filament in center (classic glowing lightbulb, no question mark) -->
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="28"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"
+      android:pathData="M216,340 L216,240 C216,210 236,190 256,220 C276,190 296,210 296,240 L296,340" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="24"
+      android:strokeLineCap="round"
+      android:pathData="M236,250 L276,250" />
+</vector>

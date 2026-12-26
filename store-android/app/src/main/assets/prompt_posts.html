@@ -1,0 +1,1535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Prompt &amp; Posts</title>
+  <!-- Local Compiled Tailwind CSS (Instant load, zero lag, 100% offline) -->
+  <link rel="stylesheet" href="prompt_posts.css" />
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      height: 100%;
+      max-height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      background-color: #09090b;
+    }
+    ::-webkit-scrollbar {
+      width: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #d4d4d8;
+      border-radius: 9999px;
+    }
+    /* Fixed border design */
+    .border-double-bottom {
+      border-bottom: 3px double #09090b;
+    }
+    .border-double-top {
+      border-top: 3px double #09090b;
+    }
+    /* CC-Text box matching clean card design */
+    .cctext-box {
+      border: 2px solid #09090b;
+      border-radius: 18px;
+      position: relative;
+      background-color: #ffffff;
+    }
+    .cctext-clamped {
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-height: 4.8em;
+      line-height: 1.6;
+    }
+    .cctext-expanded {
+      display: block !important;
+      -webkit-line-clamp: unset !important;
+      overflow: visible !important;
+      max-height: none !important;
+    }
+    .rotate-180 {
+      transform: rotate(180deg);
+    }
+    @keyframes scaleIn {
+      from { transform: scale(0.94); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    .animate-scaleIn {
+      animation: scaleIn 0.16s ease-out forwards;
+    }
+    .scroll-container {
+      flex: 1 1 0%;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+  </style>
+</head>
+<body class="text-neutral-900 antialiased selection:bg-black selection:text-white flex justify-center">
+
+  <!-- Mobile Frame Container (Strict 100% viewport height with pinned header & footer) -->
+  <div class="w-full sm:max-w-md h-full max-h-full bg-white flex flex-col relative overflow-hidden shadow-2xl">
+    
+    <!-- Top Role Switcher Bar (Only visible when opened by Admin) -->
+    <div id="roleSwitcherBar" class="hidden flex-shrink-0 bg-neutral-100 border-b border-neutral-200 px-3 py-1.5 z-40">
+      <div class="bg-neutral-200/90 p-1 rounded-xl flex items-center shadow-inner text-xs font-bold w-full">
+        <!-- Switch to User View -->
+        <button 
+          id="modeUserBtn" 
+          type="button"
+          onclick="switchMode('user')" 
+          class="flex-1 py-1.5 px-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-1.5 text-neutral-600 hover:text-neutral-900"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+          </svg>
+          <span>User View</span>
+          <span id="roleUserBadge" class="ml-1 px-1.5 py-0.2 rounded bg-neutral-300 text-[10px] font-black">0</span>
+        </button>
+        
+        <!-- Switch to Admin Mode -->
+        <button 
+          id="modeAdminBtn" 
+          type="button"
+          onclick="switchMode('admin')" 
+          class="flex-1 py-1.5 px-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-1.5 bg-white text-neutral-900 shadow-sm"
+        >
+          <svg class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+          </svg>
+          <span>Admin Editor</span>
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================================================== -->
+    <!-- SECTION 1: USER VIEW (READ-ONLY: FEED & READER)      -->
+    <!-- Users can only view & copy prompts; no posting/editing -->
+    <!-- ==================================================== -->
+    <div id="userSection" class="flex flex-col h-full max-h-full overflow-hidden flex-1">
+      
+      <!-- FIXED HEADER: Prompt & Posts (Never scrolls) -->
+      <header class="flex-shrink-0 z-30 bg-white/95 backdrop-blur-md border-double-bottom px-4 py-3 transition-all">
+        <div class="relative flex items-center justify-between">
+          
+          <!-- Back / Exit button: Exits to app if on feed, returns to feed if reading post -->
+          <div class="w-9 flex items-center justify-start">
+            <button 
+              id="userBackBtn" 
+              type="button"
+              onclick="handleUserBack()" 
+              class="p-1.5 -ml-1 text-neutral-900 hover:bg-neutral-100 rounded-full transition-transform active:scale-90"
+              title="Back"
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Centered Heading: PROMPT & POSTS -->
+          <div class="flex-1 text-center">
+            <h1 class="text-lg sm:text-xl font-black tracking-tight text-neutral-900 uppercase">
+              Prompt &amp; Posts
+            </h1>
+            <div class="flex items-center justify-center gap-1.5 mt-0.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              <span id="userHeaderSubtitle" class="text-[10px] uppercase font-bold text-neutral-400 tracking-wider">
+                Live Community Feed
+              </span>
+            </div>
+          </div>
+
+          <!-- Search toggle button -->
+          <div class="w-9 flex items-center justify-end">
+            <button 
+              id="userSearchToggle" 
+              type="button"
+              onclick="toggleUserSearch()" 
+              class="p-1.5 -mr-1 text-neutral-900 hover:bg-neutral-100 rounded-full transition active:scale-90"
+              title="Search Posts"
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+              </svg>
+            </button>
+          </div>
+
+        </div>
+      </header>
+
+      <!-- Expandable Search Field (fixed when visible) -->
+      <div id="userSearchBar" class="hidden flex-shrink-0 px-4 py-2 bg-neutral-50 border-b border-neutral-200">
+        <div class="relative flex items-center">
+          <svg class="w-4 h-4 text-neutral-400 absolute left-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+          <input 
+            id="userSearchInput" 
+            type="text" 
+            placeholder="Search posts or prompts..." 
+            oninput="handleUserSearch(this.value)"
+            class="w-full bg-white border border-neutral-300 rounded-xl pl-9 pr-8 py-2 text-xs sm:text-sm font-medium outline-none focus:border-black transition"
+          />
+          <button type="button" onclick="clearUserSearch()" class="absolute right-2.5 text-neutral-400 hover:text-black text-xs font-bold p-1">✕</button>
+        </div>
+      </div>
+
+      <!-- Sub-view 1: SCROLLABLE Posts Feed (Only Titles with Prompt Glyph) -->
+      <div id="userFeedView" class="scroll-container px-4 py-3 flex flex-col">
+        <div class="flex items-center justify-between px-1 pb-2.5 text-[11px] font-bold text-neutral-400 uppercase tracking-wider flex-shrink-0">
+          <span id="userPostCountBadge">Published Posts (0)</span>
+          <span>Tap to View</span>
+        </div>
+
+        <!-- Posts Stack Container -->
+        <div id="userPostsContainer" class="flex flex-col gap-2.5 pb-6">
+          <!-- Injected dynamically via JS -->
+        </div>
+
+        <!-- Empty Feed Notice (Strictly in English, no admin switch) -->
+        <div id="userEmptyNotice" class="hidden flex flex-col items-center justify-center py-24 text-center text-neutral-400">
+          <div class="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center mb-2.5">
+            <svg class="w-6 h-6 text-neutral-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+            </svg>
+          </div>
+          <p class="font-bold text-neutral-700 text-sm">No posts available yet</p>
+          <p class="text-xs text-neutral-400 mt-1 max-w-xs">New prompts and posts will appear here once published by the administrator.</p>
+        </div>
+      </div>
+
+      <!-- Sub-view 2: SCROLLABLE Post Detail Reader View -->
+      <div id="userDetailView" class="hidden scroll-container px-5 pt-3 pb-12 flex flex-col">
+        <!-- Post Title at the Top -->
+        <h2 id="userDetailTitle" class="text-center font-black text-lg sm:text-xl uppercase tracking-wider text-neutral-900 pt-1 pb-3 leading-snug">
+          POST TITLE
+        </h2>
+
+        <!-- Sequential Content Blocks -->
+        <div id="userDetailBlocks" class="flex flex-col gap-3.5 w-full">
+          <!-- Injected dynamically -->
+        </div>
+
+        <div class="pt-8 pb-4 text-center flex-shrink-0">
+          <div class="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full bg-neutral-100 text-neutral-400 text-xs font-semibold">
+            <span>•</span>
+            <span>End of Post</span>
+            <span>•</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+
+    <!-- ==================================================== -->
+    <!-- SECTION 2: ADMIN MODE (CREATOR, EDIT & MANAGER)      -->
+    <!-- Only accessible by Admin: Fixed Header & Fixed Footer-->
+    <!-- ==================================================== -->
+    <div id="adminSection" class="hidden flex flex-col h-full max-h-full overflow-hidden flex-1">
+      
+      <!-- FIXED HEADER: Admin Post Header (Never scrolls) -->
+      <header class="flex-shrink-0 z-30 bg-white/95 backdrop-blur-md border-double-bottom px-4 py-3 flex items-center justify-between">
+        
+        <div class="flex items-center gap-1.5">
+          <!-- Manage all posts toggle -->
+          <button 
+            id="adminManageListToggleBtn" 
+            type="button"
+            onclick="toggleAdminManageList()" 
+            class="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-neutral-300 hover:bg-neutral-100 text-neutral-800 transition flex items-center gap-1.5 active:scale-95 shadow-xs"
+            title="Manage and Edit Posts"
+          >
+            <svg class="w-3.5 h-3.5 text-neutral-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/>
+            </svg>
+            <span id="adminManageListBtnLabel">All Posts</span>
+          </button>
+        </div>
+
+        <!-- Center Header Title -->
+        <h2 id="adminHeaderTitle" class="text-base sm:text-lg font-black tracking-tight text-neutral-900 text-center flex-1 px-2 uppercase">
+          Create &amp; Edit Post
+        </h2>
+
+        <!-- Right action: Clear form & Admin status -->
+        <div class="flex items-center gap-1.5">
+          <button 
+            type="button" 
+            onclick="resetEditorForm()" 
+            class="text-neutral-500 hover:text-black text-xs font-semibold px-2 py-1 rounded hover:bg-neutral-100 transition"
+            title="Clear editor inputs"
+          >
+            Clear
+          </button>
+          <div class="text-[10px] font-black uppercase text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+            Admin
+          </div>
+        </div>
+      </header>
+
+      <!-- Sub-view A: SCROLLABLE Admin Manage Posts (All posts list with Edit / Delete) -->
+      <div id="adminPostsManageView" class="hidden scroll-container px-4 py-4 bg-neutral-50 flex flex-col">
+        <div class="flex items-center justify-between pb-2.5 px-1 border-b border-neutral-200 mb-3 flex-shrink-0">
+          <div>
+            <h3 class="text-xs font-black uppercase tracking-wider text-neutral-700">Published Posts</h3>
+            <p class="text-[11px] text-neutral-400">Tap Edit to modify any existing post or Delete to remove it.</p>
+          </div>
+          <button 
+            type="button"
+            onclick="prepareNewPostInEditor()" 
+            class="px-3 py-1.5 bg-black text-white text-xs font-bold rounded-xl active:scale-95 transition shadow-sm flex items-center gap-1"
+          >
+            <span>+ New Post</span>
+          </button>
+        </div>
+        
+        <div id="adminManagePostsContainer" class="flex flex-col gap-2.5 pb-6">
+          <!-- Injected dynamically with Edit & Delete buttons -->
+        </div>
+
+        <div id="adminNoManagePostsNotice" class="hidden py-16 text-center text-neutral-400 text-xs">
+          No posts published yet. Tap + New Post to create one!
+        </div>
+      </div>
+
+      <!-- Sub-view B: SCROLLABLE Admin Editor Workspace (Only this area scrolls up and down) -->
+      <div id="adminEditorView" class="scroll-container px-4 pt-3 pb-4 flex flex-col">
+        
+        <!-- Active Edit Banner (Shown when editing an existing post) -->
+        <div id="editingModeBanner" class="hidden mb-3 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 flex items-center justify-between text-xs font-semibold shadow-xs flex-shrink-0">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping flex-shrink-0"></span>
+            <div class="truncate">
+              <span class="font-bold text-amber-800 uppercase tracking-wider text-[10px] block">Now Editing:</span>
+              <span id="editingPostTitleLabel" class="font-black text-neutral-900 truncate block"></span>
+            </div>
+          </div>
+          <button 
+            type="button" 
+            onclick="cancelEditing()" 
+            class="text-[11px] font-bold text-neutral-700 hover:text-black bg-white border border-amber-200 px-2 py-1 rounded-lg ml-2 active:scale-95 transition flex-shrink-0"
+          >
+            ✕ Cancel Edit
+          </button>
+        </div>
+
+        <!-- Post Title Input (Top Bold Heading) -->
+        <div class="mb-3 flex-shrink-0">
+          <label class="block text-center text-[10px] font-bold tracking-wider uppercase text-neutral-400 mb-1">
+            Post Title (Top Bold Heading)
+          </label>
+          <input 
+            id="adminPostTitle" 
+            type="text" 
+            placeholder="ENTER POST TITLE" 
+            class="w-full text-center font-black text-base sm:text-lg uppercase tracking-wide border-b-2 border-neutral-300 focus:border-black outline-none py-1.5 transition text-neutral-900 placeholder:text-neutral-300 bg-transparent"
+          />
+        </div>
+
+        <!-- Dynamic Blocks List Container (Expands and scrolls) -->
+        <div id="adminBlocksList" class="flex flex-col gap-3 w-full">
+          <!-- Dynamic creator blocks render here -->
+        </div>
+
+        <!-- Empty Blocks Placeholder -->
+        <div id="adminEmptyBlocksNotice" class="py-10 flex flex-col items-center justify-center text-center text-neutral-400 border-2 border-dashed border-neutral-200 rounded-2xl mt-2">
+          <svg class="w-8 h-8 text-neutral-300 mb-2" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+          </svg>
+          <p class="font-bold text-neutral-700 text-sm">Add blocks to your post</p>
+          <p class="text-xs text-neutral-400 max-w-xs mt-1">Use the 4 buttons below to add Header, Text, CC Text, or Image.</p>
+        </div>
+
+      </div>
+
+      <!-- FIXED FOOTER: 4 Action Buttons + Publish Button (Never scrolls) -->
+      <footer id="adminStickyFooter" class="flex-shrink-0 z-30 bg-white border-double-top px-3 py-2.5 flex flex-col gap-2 shadow-lg">
+        
+        <!-- Row 1: 4 Pill Action Buttons (+header, +text, +cc text, +image) -->
+        <div class="grid grid-cols-4 gap-1.5">
+          <!-- + header button -->
+          <button 
+            type="button" 
+            onclick="addAdminBlock('header')" 
+            class="py-1.5 px-1 text-center font-bold text-xs text-neutral-900 bg-white border border-neutral-900 rounded-full shadow-xs hover:bg-neutral-900 hover:text-white transition active:scale-95 flex items-center justify-center gap-0.5"
+          >
+            <span>+ header</span>
+          </button>
+
+          <!-- + text button -->
+          <button 
+            type="button" 
+            onclick="addAdminBlock('text')" 
+            class="py-1.5 px-1 text-center font-bold text-xs text-neutral-900 bg-white border border-neutral-900 rounded-full shadow-xs hover:bg-neutral-900 hover:text-white transition active:scale-95 flex items-center justify-center gap-0.5"
+          >
+            <span>+ text</span>
+          </button>
+
+          <!-- + cc text button -->
+          <button 
+            type="button" 
+            onclick="addAdminBlock('cctext')" 
+            class="py-1.5 px-1 text-center font-bold text-xs text-neutral-900 bg-white border border-neutral-900 rounded-full shadow-xs hover:bg-neutral-900 hover:text-white transition active:scale-95 flex items-center justify-center gap-0.5"
+          >
+            <span>+ cc text</span>
+          </button>
+
+          <!-- + image button -->
+          <button 
+            type="button" 
+            onclick="addAdminBlock('image')" 
+            class="py-1.5 px-1 text-center font-bold text-xs text-neutral-900 bg-white border border-neutral-900 rounded-full shadow-xs hover:bg-neutral-900 hover:text-white transition active:scale-95 flex items-center justify-center gap-0.5"
+          >
+            <span>+ image</span>
+          </button>
+        </div>
+
+        <!-- Row 2: Publish / Update Button Directly Below 4 Buttons -->
+        <button 
+          id="publishPostBtn" 
+          type="button" 
+          onclick="publishCurrentPost()" 
+          class="w-full py-2.5 bg-neutral-900 hover:bg-black text-white font-black text-xs sm:text-sm uppercase tracking-wider rounded-xl shadow-md transition active:scale-[0.98] flex items-center justify-center gap-1.5"
+        >
+          <svg id="publishBtnIcon" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+          </svg>
+          <span id="publishBtnLabel">PUBLISH POST</span>
+        </button>
+
+      </footer>
+
+    </div>
+
+  </div>
+
+  <!-- Floating Toast Notification -->
+  <div id="appToast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-neutral-900 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl shadow-2xl transition-all duration-300 transform translate-y-20 opacity-0 pointer-events-none z-50 flex items-center gap-2 border border-neutral-700 max-w-[90vw]">
+    <svg class="w-4 h-4 text-emerald-400 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+    </svg>
+    <span id="appToastMsg">Notice</span>
+  </div>
+
+  <!-- Modal: Post Published/Updated Success -->
+  <div id="publishSuccessModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center p-4 z-50 backdrop-blur-xs">
+    <div class="bg-white rounded-3xl p-6 w-full max-w-xs text-center shadow-2xl border border-neutral-200 animate-scaleIn">
+      <div class="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+        </svg>
+      </div>
+      <h3 id="successModalHeading" class="font-black text-base sm:text-lg text-neutral-900 uppercase">Post Published!</h3>
+      <p id="successModalSub" class="text-xs text-neutral-500 mt-1 mb-5">Your post has been saved and is now live for users.</p>
+      
+      <div class="flex flex-col gap-2">
+        <button type="button" onclick="viewPostInUserMode()" class="w-full py-2.5 bg-neutral-900 text-white font-bold text-xs uppercase rounded-xl active:scale-95 transition">
+          View in User Mode →
+        </button>
+        <button type="button" onclick="closeSuccessModal()" class="w-full py-2 text-neutral-500 hover:text-black font-semibold text-xs rounded-xl transition">
+          Create Another Post
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // State Store & Database Key
+    const STORAGE_KEY = 'prompt_posts_linked_db';
+    let currentMode = 'user'; // 'user' | 'admin'
+    let isUserRoleRestricted = true; // True for regular users (cannot post/edit)
+    let posts = [];
+    let userFilteredPosts = [];
+    let adminBlocks = [];
+    let lastCreatedPostId = null;
+    let editingPostId = null; // Currently editing post ID or null for brand new post
+    let isViewingAdminManageList = false;
+
+    // Cross-tab and live BroadcastChannel sync
+    let syncChannel;
+    try {
+      syncChannel = new BroadcastChannel('prompt_posts_sync_channel');
+      syncChannel.onmessage = (event) => {
+        if (event.data && event.data.type === 'SYNC_POSTS') {
+          reloadPostsFromStorage(false);
+          showToast("Live posts synced successfully!");
+        }
+      };
+    } catch (e) {
+      console.warn("BroadcastChannel unsupported, falling back to storage listener.");
+    }
+
+    // Default Seed Data
+    const initialSeedPosts = [
+      {
+        id: "post-seed-1",
+        title: "WELCOME TO AI PROMPTS",
+        createdAt: Date.now() - 3600000,
+        blocks: [
+          {
+            id: "b1",
+            type: "text",
+            content: "Explore our curated collection of production-ready AI prompts and creative techniques."
+          },
+          {
+            id: "b2",
+            type: "cctext",
+            content: "low-angle shot on floor level: The heavy wooden front door slowly creaks inward, casting a warm streak of indoor light across the threshold (Action only, no speaking)."
+          },
+          {
+            id: "b3",
+            type: "text",
+            content: "All prompts are tested and structured with clean sections and one-tap copy functionality."
+          },
+          {
+            id: "b4",
+            type: "header",
+            content: "CAMERA SETUP & LIGHTING GUIDELINES"
+          },
+          {
+            id: "b5",
+            type: "cctext",
+            content: "extreme low-angle static macro shot placed on the floor, pointing directly at the wooden doorstep with warm cinematic rim lighting."
+          },
+          {
+            id: "b6",
+            type: "text",
+            content: "Tap on any CC Text prompt card below to copy it instantly to your clipboard."
+          }
+        ]
+      },
+      {
+        id: "post-seed-2",
+        title: "CINEMATIC CYBERPUNK CHASE",
+        createdAt: Date.now() - 1800000,
+        blocks: [
+          {
+            id: "b8",
+            type: "header",
+            content: "NEON ALLEYWAY RUN GEN-3"
+          },
+          {
+            id: "b9",
+            type: "text",
+            content: "FPV drone camera following a futuristic rider through rainy neon alleys."
+          },
+          {
+            id: "b10",
+            type: "image",
+            content: "https://images.unsplash.com/photo-1508739773434-c26b3d09e071?w=800&auto=format&fit=crop&q=80"
+          },
+          {
+            id: "b11",
+            type: "cctext",
+            content: "8k ultra-detailed cyberpunk motorcycle pursuit, neon light reflections on puddle asphalt, rain droplets hitting the camera lens, anamorphic flare, octane render."
+          }
+        ]
+      }
+    ];
+
+    function closeAndroidPortal() {
+      if (window.AndroidPromptBridge && window.AndroidPromptBridge.close) {
+        window.AndroidPromptBridge.close();
+      } else if (window.history.length > 1) {
+        window.history.back();
+      }
+    }
+
+    // Handles hardware back navigation inside webview
+    window.canGoBackInApp = function() {
+      const userDetail = document.getElementById('userDetailView');
+      if (userDetail && !userDetail.classList.contains('hidden')) {
+        returnToUserFeed();
+        return true;
+      }
+      if (isViewingAdminManageList) {
+        toggleAdminManageList();
+        return true;
+      }
+      return false;
+    };
+
+    // Initialize application on page load
+    function initApp() {
+      let bridgeMode = null;
+      let bridgePostId = null;
+
+      if (window.AndroidPromptBridge) {
+        if (typeof window.AndroidPromptBridge.getInitialMode === 'function') {
+          try { bridgeMode = window.AndroidPromptBridge.getInitialMode(); } catch(e){}
+        }
+        if (typeof window.AndroidPromptBridge.getInitialPostId === 'function') {
+          try { bridgePostId = window.AndroidPromptBridge.getInitialPostId(); } catch(e){}
+        }
+      }
+
+      // Always load directly from Android bridge if available
+      let loadedFromBridge = false;
+      if (window.AndroidPromptBridge && typeof window.AndroidPromptBridge.getPostsJson === 'function') {
+        try {
+          const raw = window.AndroidPromptBridge.getPostsJson();
+          if (raw !== null && raw !== undefined && raw.trim().length > 0) {
+            posts = JSON.parse(raw);
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(posts)); } catch(_) {}
+            loadedFromBridge = true;
+          }
+        } catch(e) {
+          console.error("Bridge load error:", e);
+        }
+      }
+
+      if (!loadedFromBridge) {
+        reloadPostsFromStorage(true);
+      } else {
+        userFilteredPosts = [...posts];
+        updatePostBadges();
+        renderUserFeed();
+      }
+
+      window.reloadPostsFromBridge = function() {
+        if (window.AndroidPromptBridge && typeof window.AndroidPromptBridge.getPostsJson === 'function') {
+          try {
+            const raw = window.AndroidPromptBridge.getPostsJson();
+            if (raw !== null && raw !== undefined) {
+              posts = JSON.parse(raw);
+              try { localStorage.setItem(STORAGE_KEY, JSON.stringify(posts)); } catch(_) {}
+              userFilteredPosts = [...posts];
+              updatePostBadges();
+              renderUserFeed();
+              if (isViewingAdminManageList && typeof renderAdminManagePosts === 'function') {
+                renderAdminManagePosts();
+              }
+            }
+          } catch(e) {
+            console.error("reloadPostsFromBridge error:", e);
+          }
+        }
+      };
+
+      // Check URL query parameters or bridge for default mode or active post
+      const urlParams = new URLSearchParams(window.location.search);
+      const reqMode = urlParams.get('mode') || bridgeMode;
+      const reqPostId = urlParams.get('postId') || bridgePostId;
+
+      if (reqMode === 'admin') {
+        isUserRoleRestricted = false;
+        // Show the role switcher bar so admin can preview User View if desired
+        const switcher = document.getElementById('roleSwitcherBar');
+        if (switcher) switcher.classList.remove('hidden');
+        switchMode('admin');
+      } else {
+        // STRICT USER MODE: Hide all admin controls and lock role
+        isUserRoleRestricted = true;
+        const switcher = document.getElementById('roleSwitcherBar');
+        if (switcher) switcher.classList.add('hidden');
+        switchMode('user');
+      }
+
+      if (reqPostId && reqPostId !== 'null' && reqPostId.length > 0) {
+        openUserPostDetail(reqPostId);
+      }
+
+      // Listen for window storage changes across separate tabs
+      window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEY) {
+          reloadPostsFromStorage(false);
+        }
+      });
+
+      // Default initial blocks for the admin workspace
+      if (adminBlocks.length === 0) {
+        addAdminBlock('header', 'NEW AI PROMPT');
+        addAdminBlock('cctext', 'cinematic wide angle shot, photorealistic details, 8k resolution, volumetric light.');
+      }
+    }
+
+    function reloadPostsFromStorage(isFirstLoad) {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          posts = JSON.parse(raw);
+        } else if (isFirstLoad) {
+          posts = initialSeedPosts;
+          savePostsToStorage(false);
+        }
+      } catch (e) {
+        posts = initialSeedPosts;
+      }
+      userFilteredPosts = [...posts];
+      updatePostBadges();
+      renderUserFeed();
+      if (isViewingAdminManageList) {
+        renderAdminManagePosts();
+      }
+    }
+
+    function savePostsToStorage(broadcast = true) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
+        if (broadcast && syncChannel) {
+          syncChannel.postMessage({ type: 'SYNC_POSTS', timestamp: Date.now() });
+        }
+      } catch (err) {
+        console.error("Storage error:", err);
+      }
+      // Also notify Android native bridge
+      if (window.AndroidPromptBridge && window.AndroidPromptBridge.onPostsUpdated) {
+        try {
+          window.AndroidPromptBridge.onPostsUpdated(JSON.stringify(posts));
+        } catch(e) {}
+      }
+      updatePostBadges();
+    }
+
+    function updatePostBadges() {
+      const userBadge = document.getElementById('roleUserBadge');
+      if (userBadge) userBadge.innerText = posts.length;
+    }
+
+    // Role Switching (Only permitted if admin)
+    function switchMode(mode) {
+      if (mode === 'admin' && isUserRoleRestricted) {
+        showToast("Access restricted to Admin only.");
+        return;
+      }
+
+      currentMode = mode;
+      const userBtn = document.getElementById('modeUserBtn');
+      const adminBtn = document.getElementById('modeAdminBtn');
+      const userSec = document.getElementById('userSection');
+      const adminSec = document.getElementById('adminSection');
+
+      if (mode === 'user') {
+        if (userBtn) userBtn.className = "flex-1 py-1.5 px-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-1.5 bg-white text-neutral-900 shadow-sm";
+        if (adminBtn) adminBtn.className = "flex-1 py-1.5 px-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-1.5 text-neutral-600 hover:text-neutral-900";
+        userSec.classList.remove('hidden');
+        adminSec.classList.add('hidden');
+        returnToUserFeed();
+        renderUserFeed();
+      } else {
+        if (adminBtn) adminBtn.className = "flex-1 py-1.5 px-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-1.5 bg-white text-neutral-900 shadow-sm";
+        if (userBtn) userBtn.className = "flex-1 py-1.5 px-3 rounded-lg transition-all duration-200 flex items-center justify-center gap-1.5 text-neutral-600 hover:text-neutral-900";
+        adminSec.classList.remove('hidden');
+        userSec.classList.add('hidden');
+        renderAdminBlocks();
+      }
+    }
+
+    // ----------------------------------------------------
+    // ADMIN FUNCTIONS: Add Blocks, Reorder, Delete
+    // ----------------------------------------------------
+    function addAdminBlock(type, initialContent = '') {
+      const newBlock = {
+        id: 'blk_' + Math.random().toString(36).substr(2, 9),
+        type: type, // 'header' | 'text' | 'cctext' | 'image'
+        content: initialContent
+      };
+      adminBlocks.push(newBlock);
+      renderAdminBlocks();
+      
+      // Auto-focus input
+      setTimeout(() => {
+        const el = document.getElementById('input_' + newBlock.id);
+        if (el) {
+          el.focus();
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }, 60);
+    }
+
+    function removeAdminBlock(id) {
+      adminBlocks = adminBlocks.filter(b => b.id !== id);
+      renderAdminBlocks();
+    }
+
+    function updateBlockContent(id, value) {
+      const blk = adminBlocks.find(b => b.id === id);
+      if (blk) {
+        blk.content = value;
+        if (blk.type === 'image') {
+          const previewImg = document.getElementById('img_preview_' + id);
+          if (previewImg) previewImg.src = value;
+        }
+      }
+    }
+
+    function moveAdminBlock(index, direction) {
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= adminBlocks.length) return;
+      const temp = adminBlocks[index];
+      adminBlocks[index] = adminBlocks[targetIndex];
+      adminBlocks[targetIndex] = temp;
+      renderAdminBlocks();
+    }
+
+    function renderAdminBlocks() {
+      const container = document.getElementById('adminBlocksList');
+      const emptyNotice = document.getElementById('adminEmptyBlocksNotice');
+
+      if (adminBlocks.length === 0) {
+        emptyNotice.classList.remove('hidden');
+        container.innerHTML = '';
+        return;
+      }
+      emptyNotice.classList.add('hidden');
+      container.innerHTML = '';
+
+      adminBlocks.forEach((block, index) => {
+        const item = document.createElement('div');
+        item.className = "relative group flex flex-col transition";
+
+        // Top controls for each block (reorder up/down + delete)
+        const blockControlsHtml = `
+          <div class="absolute top-2.5 right-2.5 z-10 flex items-center gap-1">
+            ${index > 0 ? `
+              <button 
+                type="button" 
+                onclick="moveAdminBlock(${index}, -1)" 
+                class="w-6 h-6 flex items-center justify-center rounded-full bg-neutral-100 hover:bg-neutral-200 text-neutral-600 transition text-[10px]"
+                title="Move Up"
+              >
+                ▲
+              </button>
+            ` : ''}
+            ${index < adminBlocks.length - 1 ? `
+              <button 
+                type="button" 
+                onclick="moveAdminBlock(${index}, 1)" 
+                class="w-6 h-6 flex items-center justify-center rounded-full bg-neutral-100 hover:bg-neutral-200 text-neutral-600 transition text-[10px]"
+                title="Move Down"
+              >
+                ▼
+              </button>
+            ` : ''}
+            <button 
+              type="button" 
+              onclick="removeAdminBlock('${block.id}')" 
+              class="w-6 h-6 flex items-center justify-center rounded-full bg-neutral-100 hover:bg-red-50 hover:text-red-600 text-neutral-400 transition"
+              title="Delete Block"
+            >
+              ✕
+            </button>
+          </div>
+        `;
+
+        if (block.type === 'header') {
+          item.innerHTML = `
+            <div class="relative w-full border border-neutral-200 rounded-xl p-3 bg-neutral-50/60 hover:border-neutral-400 transition">
+              ${blockControlsHtml}
+              <span class="text-[10px] font-black uppercase text-neutral-400 tracking-wider block mb-1">Header Block</span>
+              <input 
+                id="input_${block.id}" 
+                type="text" 
+                value="${escapeHtml(block.content)}" 
+                placeholder="ENTER HEADING (BOLD UPPERCASE)" 
+                oninput="updateBlockContent('${block.id}', this.value)"
+                class="w-full text-center font-extrabold text-xs sm:text-sm uppercase tracking-wider bg-transparent outline-none border-b border-neutral-300 focus:border-black text-neutral-900 py-1"
+              />
+            </div>
+          `;
+        } else if (block.type === 'text') {
+          item.innerHTML = `
+            <div class="relative w-full border border-neutral-200 rounded-xl p-3 bg-neutral-50/60 hover:border-neutral-400 transition">
+              ${blockControlsHtml}
+              <span class="text-[10px] font-black uppercase text-neutral-400 tracking-wider block mb-1">Text Block</span>
+              <textarea 
+                id="input_${block.id}" 
+                rows="2" 
+                placeholder="Write text or description here..." 
+                oninput="updateBlockContent('${block.id}', this.value)"
+                class="w-full text-xs sm:text-sm text-neutral-800 bg-transparent outline-none resize-y leading-relaxed"
+              >${escapeHtml(block.content)}</textarea>
+            </div>
+          `;
+        } else if (block.type === 'cctext') {
+          item.innerHTML = `
+            <div class="cctext-box p-3.5 pt-2.5 shadow-xs hover:border-black transition">
+              ${blockControlsHtml}
+              <div class="flex items-center justify-between gap-1.5 mb-1.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] font-black uppercase tracking-wider text-neutral-400">CC Text (Copy Code Box)</span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                </div>
+                <span class="text-[9px] text-neutral-400 font-semibold bg-neutral-100 px-1.5 py-0.5 rounded">3 lines default</span>
+              </div>
+              <textarea 
+                id="input_${block.id}" 
+                rows="3" 
+                placeholder="Enter prompt or code text here (users can copy with one tap)..." 
+                oninput="updateBlockContent('${block.id}', this.value)"
+                class="w-full text-xs sm:text-sm font-normal text-neutral-900 bg-transparent outline-none resize-y leading-relaxed pr-6 transition-all"
+              >${escapeHtml(block.content)}</textarea>
+              <div class="flex items-center justify-between pt-1 mt-1 border-t border-neutral-100 text-[10px] text-neutral-400">
+                <span>Default view shows 3 lines</span>
+                <button 
+                  type="button" 
+                  onclick="toggleAdminTextareaExpand('${block.id}')"
+                  id="toggle_btn_${block.id}"
+                  class="text-[10px] font-bold text-neutral-700 hover:text-black flex items-center gap-1 active:scale-95 transition"
+                >
+                  <span id="toggle_label_${block.id}">Expand (Full)</span>
+                  <svg id="toggle_icon_${block.id}" class="w-3 h-3 transform transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                </button>
+              </div>
+            </div>
+          `;
+        } else if (block.type === 'image') {
+          item.innerHTML = `
+            <div class="relative w-full border border-neutral-200 rounded-xl p-3 bg-neutral-50/60 hover:border-neutral-400 transition">
+              ${blockControlsHtml}
+              <span class="text-[10px] font-black uppercase text-neutral-400 tracking-wider block mb-1">Image URL with Live Preview</span>
+              <input 
+                id="input_${block.id}" 
+                type="url" 
+                value="${escapeHtml(block.content)}" 
+                placeholder="Paste Image URL (https://...)" 
+                oninput="updateBlockContent('${block.id}', this.value)"
+                class="w-full text-xs text-neutral-800 bg-white border border-neutral-300 rounded-lg p-2 outline-none focus:border-black mb-2"
+              />
+              <div class="w-full h-32 rounded-lg bg-neutral-100 overflow-hidden border border-neutral-200 flex items-center justify-center">
+                <img 
+                  id="img_preview_${block.id}" 
+                  src="${escapeHtml(block.content || 'https://placehold.co/600x300/f4f4f5/71717a?text=Image+Preview')}" 
+                  alt="Preview" 
+                  class="w-full h-full object-cover"
+                  onerror="this.onerror=null; this.src='https://placehold.co/600x300/f4f4f5/71717a?text=Invalid+Image+URL';"
+                />
+              </div>
+            </div>
+          `;
+        }
+
+        container.appendChild(item);
+      });
+    }
+
+    function toggleAdminTextareaExpand(blockId) {
+      const textarea = document.getElementById('input_' + blockId);
+      const label = document.getElementById('toggle_label_' + blockId);
+      const icon = document.getElementById('toggle_icon_' + blockId);
+      if (!textarea) return;
+      if (textarea.rows === 3) {
+        textarea.rows = 8;
+        if (label) label.innerText = "Collapse (3 lines)";
+        if (icon) icon.classList.add('rotate-180');
+      } else {
+        textarea.rows = 3;
+        if (label) label.innerText = "Expand (Full)";
+        if (icon) icon.classList.remove('rotate-180');
+      }
+    }
+
+    // ----------------------------------------------------
+    // EDIT & MANAGE POSTS WORKFLOW (ADMIN ONLY)
+    // ----------------------------------------------------
+    function toggleAdminManageList() {
+      isViewingAdminManageList = !isViewingAdminManageList;
+      const manageView = document.getElementById('adminPostsManageView');
+      const editorView = document.getElementById('adminEditorView');
+      const footer = document.getElementById('adminStickyFooter');
+      const label = document.getElementById('adminManageListBtnLabel');
+
+      if (isViewingAdminManageList) {
+        manageView.classList.remove('hidden');
+        editorView.classList.add('hidden');
+        footer.classList.add('hidden');
+        label.innerText = "← Editor";
+        renderAdminManagePosts();
+      } else {
+        manageView.classList.add('hidden');
+        editorView.classList.remove('hidden');
+        footer.classList.remove('hidden');
+        label.innerText = "All Posts";
+      }
+    }
+
+    function renderAdminManagePosts() {
+      const container = document.getElementById('adminManagePostsContainer');
+      const emptyNotice = document.getElementById('adminNoManagePostsNotice');
+
+      container.innerHTML = '';
+
+      if (posts.length === 0) {
+        emptyNotice.classList.remove('hidden');
+        return;
+      }
+      emptyNotice.classList.add('hidden');
+
+      posts.forEach(post => {
+        const item = document.createElement('div');
+        item.className = "bg-white border border-neutral-300 rounded-2xl p-3 flex items-center justify-between gap-3 shadow-xs hover:border-black transition";
+
+        item.innerHTML = `
+          <!-- Title with Prompt Glyph -->
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
+            <div class="w-8 h-8 rounded-lg bg-black text-white flex-shrink-0 flex items-center justify-center">
+              <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3"></path>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h4 class="font-extrabold text-xs sm:text-sm text-neutral-900 uppercase truncate">
+                ${escapeHtml(post.title || "UNTITLED POST")}
+              </h4>
+              <div class="flex items-center gap-2 text-[10px] text-neutral-400 font-semibold mt-0.5">
+                <span>${(post.blocks || []).length} blocks</span>
+                <span>•</span>
+                <span>${new Date(post.createdAt || Date.now()).toLocaleDateString()}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Edit, View & Delete Buttons -->
+          <div class="flex items-center gap-1.5 flex-shrink-0">
+            <!-- View / Read Post Button -->
+            <button 
+              type="button" 
+              onclick="openUserPostDetail('${post.id}')" 
+              class="px-2.5 py-1.5 rounded-xl bg-neutral-100 hover:bg-neutral-900 hover:text-white text-neutral-800 transition active:scale-95 flex items-center gap-1 text-xs font-bold border border-neutral-200"
+              title="Preview / Read post"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+              </svg>
+              <span>View</span>
+            </button>
+
+            <!-- Edit Icon Button -->
+            <button 
+              type="button" 
+              onclick="startEditingPost('${post.id}')" 
+              class="px-2.5 py-1.5 rounded-xl bg-neutral-100 hover:bg-neutral-900 hover:text-white text-neutral-800 transition active:scale-95 flex items-center gap-1 text-xs font-bold border border-neutral-200"
+              title="Edit this post"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/>
+              </svg>
+              <span>Edit</span>
+            </button>
+
+            <!-- Delete Post Button -->
+            <button 
+              type="button" 
+              onclick="deletePost('${post.id}')" 
+              class="p-1.5 rounded-xl bg-neutral-100 hover:bg-red-50 hover:text-red-600 text-neutral-400 transition active:scale-95"
+              title="Delete post"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+              </svg>
+            </button>
+          </div>
+        `;
+
+        container.appendChild(item);
+      });
+    }
+
+    // Start editing an existing post
+    function startEditingPost(postId) {
+      const post = posts.find(p => p.id === postId);
+      if (!post) return;
+
+      editingPostId = post.id;
+      document.getElementById('adminPostTitle').value = post.title || '';
+      adminBlocks = JSON.parse(JSON.stringify(post.blocks || []));
+
+      // Switch back to editor view
+      if (isViewingAdminManageList) {
+        toggleAdminManageList();
+      }
+
+      // Configure Editor header for Edit Mode
+      document.getElementById('editingModeBanner').classList.remove('hidden');
+      document.getElementById('editingPostTitleLabel').innerText = post.title || 'Untitled';
+      document.getElementById('publishBtnLabel').innerText = "UPDATE POST (SAVE CHANGES)";
+      
+      const icon = document.getElementById('publishBtnIcon');
+      icon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>`;
+
+      renderAdminBlocks();
+      showToast("Post opened in edit mode");
+    }
+
+    function cancelEditing() {
+      editingPostId = null;
+      document.getElementById('editingModeBanner').classList.add('hidden');
+      document.getElementById('publishBtnLabel').innerText = "PUBLISH POST";
+      
+      const icon = document.getElementById('publishBtnIcon');
+      icon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>`;
+
+      resetEditorForm();
+      showToast("Edit cancelled");
+    }
+
+    function prepareNewPostInEditor() {
+      cancelEditing();
+      if (isViewingAdminManageList) {
+        toggleAdminManageList();
+      }
+    }
+
+    function deletePost(postId) {
+      posts = posts.filter(p => p.id !== postId);
+      savePostsToStorage(true);
+      userFilteredPosts = [...posts];
+      renderUserFeed();
+      renderAdminManagePosts();
+      showToast("Post deleted successfully!");
+    }
+
+    // Publish new post or save edited post
+    function publishCurrentPost() {
+      const titleInput = document.getElementById('adminPostTitle');
+      const title = (titleInput.value || '').trim();
+
+      if (!title) {
+        showToast("Please enter a post title first!");
+        titleInput.focus();
+        return;
+      }
+
+      if (adminBlocks.length === 0) {
+        showToast("Please add at least one content block!");
+        return;
+      }
+
+      const hasContent = adminBlocks.some(b => (b.content || '').trim().length > 0);
+      if (!hasContent) {
+        showToast("Please add text or image to the blocks!");
+        return;
+      }
+
+      const modalHeading = document.getElementById('successModalHeading');
+      const modalSub = document.getElementById('successModalSub');
+
+      if (editingPostId) {
+        // Update Existing Post
+        const targetIndex = posts.findIndex(p => p.id === editingPostId);
+        if (targetIndex !== -1) {
+          posts[targetIndex].title = title.toUpperCase();
+          posts[targetIndex].blocks = JSON.parse(JSON.stringify(adminBlocks));
+          posts[targetIndex].updatedAt = Date.now();
+          lastCreatedPostId = editingPostId;
+        }
+        editingPostId = null;
+        document.getElementById('editingModeBanner').classList.add('hidden');
+        document.getElementById('publishBtnLabel').innerText = "PUBLISH POST";
+        modalHeading.innerText = "Post Updated!";
+        modalSub.innerText = "Changes saved and updated live for all users.";
+        showToast("Post updated successfully!");
+      } else {
+        // Create Brand New Post
+        const newPost = {
+          id: 'post_' + Date.now(),
+          title: title.toUpperCase(),
+          createdAt: Date.now(),
+          blocks: JSON.parse(JSON.stringify(adminBlocks))
+        };
+        posts.unshift(newPost);
+        lastCreatedPostId = newPost.id;
+        modalHeading.innerText = "Post Published!";
+        modalSub.innerText = "New post saved and published live to users.";
+        showToast("New post published successfully!");
+      }
+
+      savePostsToStorage(true);
+      userFilteredPosts = [...posts];
+      renderUserFeed();
+
+      // Show success modal
+      const modal = document.getElementById('publishSuccessModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function viewPostInUserMode() {
+      closeSuccessModal();
+      switchMode('user');
+      if (lastCreatedPostId) {
+        openUserPostDetail(lastCreatedPostId);
+      }
+    }
+
+    function closeSuccessModal() {
+      const modal = document.getElementById('publishSuccessModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      resetEditorForm();
+    }
+
+    function resetEditorForm() {
+      editingPostId = null;
+      document.getElementById('adminPostTitle').value = '';
+      document.getElementById('editingModeBanner').classList.add('hidden');
+      document.getElementById('publishBtnLabel').innerText = "PUBLISH POST";
+      
+      const icon = document.getElementById('publishBtnIcon');
+      icon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>`;
+
+      adminBlocks = [];
+      renderAdminBlocks();
+    }
+
+    // ----------------------------------------------------
+    // USER FUNCTIONS: Feed List, Detail Reader & Copy Logic
+    // Read-only: No edit, delete, or creation
+    // ----------------------------------------------------
+    function renderUserFeed() {
+      const container = document.getElementById('userPostsContainer');
+      const emptyNotice = document.getElementById('userEmptyNotice');
+      const counterBadge = document.getElementById('userPostCountBadge');
+
+      container.innerHTML = '';
+      counterBadge.innerText = `Published Posts (${userFilteredPosts.length})`;
+
+      if (userFilteredPosts.length === 0) {
+        emptyNotice.classList.remove('hidden');
+        return;
+      }
+      emptyNotice.classList.add('hidden');
+
+      userFilteredPosts.forEach(post => {
+        const ccCount = (post.blocks || []).filter(b => b.type === 'cctext').length;
+
+        const card = document.createElement('div');
+        card.className = "group bg-white border border-neutral-300 hover:border-black rounded-2xl p-3.5 cursor-pointer transition-all duration-150 hover:shadow-md active:scale-[0.99] flex items-center justify-between gap-3";
+        card.onclick = () => openUserPostDetail(post.id);
+
+        card.innerHTML = `
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            
+            <!-- Terminal / AI Prompt Glyph Icon (>_) -->
+            <div class="w-9 h-9 rounded-xl bg-black text-white flex-shrink-0 flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
+              <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3"></path>
+              </svg>
+            </div>
+
+            <!-- Only Title Displayed in Feed with prompt badge -->
+            <div class="min-w-0 flex-1">
+              <h3 class="font-extrabold text-xs sm:text-sm text-neutral-900 uppercase tracking-wide truncate group-hover:text-black">
+                ${escapeHtml(post.title || "UNTITLED POST")}
+              </h3>
+              ${ccCount > 0 ? `
+                <div class="flex items-center gap-1.5 text-[10px] font-semibold text-neutral-400 mt-0.5">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  <span>${ccCount} copy prompt${ccCount > 1 ? 's' : ''} available</span>
+                </div>
+              ` : ''}
+            </div>
+
+          </div>
+
+          <!-- Arrow Icon -->
+          <div class="flex-shrink-0 text-neutral-300 group-hover:text-black group-hover:translate-x-0.5 transition-all">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+            </svg>
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+    }
+
+    function openUserPostDetail(postId) {
+      const post = posts.find(p => p.id === postId);
+      if (!post) return;
+
+      if (currentMode === 'admin') {
+        document.getElementById('adminSection').classList.add('hidden');
+        document.getElementById('userSection').classList.remove('hidden');
+      }
+      document.getElementById('userFeedView').classList.add('hidden');
+      document.getElementById('userDetailView').classList.remove('hidden');
+      document.getElementById('userBackBtn').classList.remove('hidden');
+      document.getElementById('userSearchToggle').classList.add('hidden');
+      document.getElementById('userSearchBar').classList.add('hidden');
+      document.getElementById('userHeaderSubtitle').innerText = "Reading Post";
+
+      // Bold Post Title at the very top
+      document.getElementById('userDetailTitle').innerText = post.title || "UNTITLED POST";
+
+      // Render blocks sequentially
+      const blocksContainer = document.getElementById('userDetailBlocks');
+      blocksContainer.innerHTML = '';
+
+      (post.blocks || []).forEach(block => {
+        if (!block.content && block.type !== 'image') return;
+
+        if (block.type === 'header') {
+          const h = document.createElement('h3');
+          h.className = "text-center font-extrabold text-neutral-900 tracking-wider text-sm sm:text-base uppercase my-1";
+          h.innerText = block.content;
+          blocksContainer.appendChild(h);
+
+        } else if (block.type === 'text') {
+          const p = document.createElement('p');
+          p.className = "text-neutral-800 text-xs sm:text-sm leading-relaxed whitespace-pre-line my-1";
+          p.innerText = block.content;
+          blocksContainer.appendChild(p);
+
+        } else if (block.type === 'cctext') {
+          const box = document.createElement('div');
+          box.className = "w-full cctext-box p-3.5 sm:p-4 my-1 shadow-xs";
+
+          // Copy button in top right
+          const copyBtn = document.createElement('button');
+          copyBtn.type = "button";
+          copyBtn.title = "Copy Code Text";
+          copyBtn.className = "absolute top-2.5 right-2.5 text-neutral-800 hover:text-black p-1.5 rounded-lg hover:bg-neutral-100 active:scale-90 transition";
+          copyBtn.innerHTML = `
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+            </svg>
+          `;
+
+          copyBtn.onclick = (e) => {
+            e.stopPropagation();
+            copyToClipboard(block.content, copyBtn);
+          };
+
+          const textEl = document.createElement('div');
+          textEl.className = "pr-7 text-neutral-900 text-xs sm:text-sm whitespace-pre-line leading-relaxed font-normal select-all cctext-clamped transition-all";
+          textEl.innerText = block.content;
+
+          // Expand / Collapse button to view beyond 3 lines (accessible to both user and admin)
+          const expandBtn = document.createElement('button');
+          expandBtn.type = "button";
+          expandBtn.className = "mt-2 pt-1.5 border-t border-neutral-100 w-full flex items-center justify-between text-[11px] font-bold text-neutral-600 hover:text-black transition cursor-pointer select-none active:opacity-70";
+          expandBtn.innerHTML = `
+            <span class="cctext-expand-label flex items-center gap-1">
+              <span>Show more</span>
+              <span class="text-[9px] font-normal text-neutral-400">• tap to expand full text</span>
+            </span>
+            <svg class="w-3.5 h-3.5 text-neutral-500 transform transition-transform cctext-chevron" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"></path>
+            </svg>
+          `;
+
+          let isExpanded = false;
+          expandBtn.onclick = (e) => {
+            e.stopPropagation();
+            isExpanded = !isExpanded;
+            if (isExpanded) {
+              textEl.classList.remove('cctext-clamped');
+              textEl.classList.add('cctext-expanded');
+              expandBtn.querySelector('.cctext-expand-label').innerHTML = `
+                <span>Show less</span>
+                <span class="text-[9px] font-normal text-neutral-400">• collapse to 3 lines</span>
+              `;
+              expandBtn.querySelector('.cctext-chevron').classList.add('rotate-180');
+            } else {
+              textEl.classList.add('cctext-clamped');
+              textEl.classList.remove('cctext-expanded');
+              expandBtn.querySelector('.cctext-expand-label').innerHTML = `
+                <span>Show more</span>
+                <span class="text-[9px] font-normal text-neutral-400">• tap to expand full text</span>
+              `;
+              expandBtn.querySelector('.cctext-chevron').classList.remove('rotate-180');
+            }
+          };
+
+          box.appendChild(copyBtn);
+          box.appendChild(textEl);
+          box.appendChild(expandBtn);
+          blocksContainer.appendChild(box);
+
+          const lineCount = (block.content || '').split('\n').length;
+          const charCount = (block.content || '').length;
+          if (lineCount <= 2 && charCount < 90) {
+            expandBtn.style.display = 'none';
+          }
+
+        } else if (block.type === 'image') {
+          const imgWrap = document.createElement('div');
+          imgWrap.className = "w-full my-1.5 overflow-hidden rounded-2xl border border-neutral-300 shadow-xs bg-neutral-100";
+          imgWrap.innerHTML = `
+            <img 
+              src="${escapeHtml(block.content)}" 
+              alt="Preview" 
+              class="w-full max-h-72 object-cover" 
+              onerror="this.onerror=null; this.src='https://placehold.co/600x320/f4f4f5/18181b?text=Image+Preview';"
+            />
+          `;
+          blocksContainer.appendChild(imgWrap);
+        }
+      });
+
+      document.getElementById('userDetailView').scrollTop = 0;
+    }
+
+    function handleUserBack() {
+      const userDetail = document.getElementById('userDetailView');
+      if (userDetail && !userDetail.classList.contains('hidden')) {
+        returnToUserFeed();
+      } else {
+        closeAndroidPortal();
+      }
+    }
+
+    function returnToUserFeed() {
+      document.getElementById('userDetailView').classList.add('hidden');
+      if (currentMode === 'admin') {
+        document.getElementById('userSection').classList.add('hidden');
+        document.getElementById('adminSection').classList.remove('hidden');
+        if (isViewingAdminManageList) {
+          document.getElementById('adminPostsManageView').classList.remove('hidden');
+          document.getElementById('adminEditorView').classList.add('hidden');
+          document.getElementById('adminStickyFooter').classList.add('hidden');
+        } else {
+          document.getElementById('adminPostsManageView').classList.add('hidden');
+          document.getElementById('adminEditorView').classList.remove('hidden');
+          document.getElementById('adminStickyFooter').classList.remove('hidden');
+        }
+      } else {
+        document.getElementById('userFeedView').classList.remove('hidden');
+        document.getElementById('userSearchToggle').classList.remove('hidden');
+        document.getElementById('userHeaderSubtitle').innerText = "Live Community Feed";
+      }
+    }
+
+    // Search filter
+    function toggleUserSearch() {
+      const bar = document.getElementById('userSearchBar');
+      const input = document.getElementById('userSearchInput');
+      if (bar.classList.contains('hidden')) {
+        returnToUserFeed();
+        bar.classList.remove('hidden');
+        input.focus();
+      } else {
+        bar.classList.add('hidden');
+      }
+    }
+
+    function handleUserSearch(keyword) {
+      const q = (keyword || '').toLowerCase().trim();
+      if (!q) {
+        userFilteredPosts = [...posts];
+      } else {
+        userFilteredPosts = posts.filter(p => {
+          const matchTitle = (p.title || '').toLowerCase().includes(q);
+          const matchBlock = (p.blocks || []).some(b => (b.content || '').toLowerCase().includes(q));
+          return matchTitle || matchBlock;
+        });
+      }
+      renderUserFeed();
+    }
+
+    function clearUserSearch() {
+      document.getElementById('userSearchInput').value = '';
+      userFilteredPosts = [...posts];
+      renderUserFeed();
+      document.getElementById('userSearchBar').classList.add('hidden');
+    }
+
+    // Copy to clipboard with instant feedback
+    function copyToClipboard(text, btnElement) {
+      if (!text) return;
+
+      if (window.AndroidPromptBridge && window.AndroidPromptBridge.copyText) {
+        window.AndroidPromptBridge.copyText(text);
+        showToast("Prompt copied to clipboard!");
+        if (btnElement) {
+          const original = btnElement.innerHTML;
+          btnElement.innerHTML = `
+            <svg class="w-5 h-5 text-emerald-600 animate-pulse" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
+            </svg>
+          `;
+          setTimeout(() => {
+            btnElement.innerHTML = original;
+          }, 1400);
+        }
+        return;
+      }
+
+      const el = document.createElement("textarea");
+      el.value = text;
+      el.style.position = "fixed";
+      el.style.left = "-9999px";
+      document.body.appendChild(el);
+      el.focus();
+      el.select();
+
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (e) {
+        console.error("Copy failed", e);
+      }
+      document.body.removeChild(el);
+
+      if (ok) {
+        showToast("Prompt copied to clipboard!");
+        if (btnElement) {
+          const original = btnElement.innerHTML;
+          btnElement.innerHTML = `
+            <svg class="w-5 h-5 text-emerald-600 animate-pulse" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
+            </svg>
+          `;
+          setTimeout(() => {
+            btnElement.innerHTML = original;
+          }, 1400);
+        }
+      } else {
+        showToast("Failed to copy text!");
+      }
+    }
+
+    // Toast helper
+    let toastTimeout;
+    function showToast(message) {
+      const toast = document.getElementById('appToast');
+      const label = document.getElementById('appToastMsg');
+      label.innerText = message;
+
+      clearTimeout(toastTimeout);
+      toast.classList.remove('translate-y-20', 'opacity-0');
+      toast.classList.add('translate-y-0', 'opacity-100');
+
+      toastTimeout = setTimeout(() => {
+        toast.classList.remove('translate-y-0', 'opacity-100');
+        toast.classList.add('translate-y-20', 'opacity-0');
+      }, 2200);
+    }
+
+    function escapeHtml(str) {
+      if (!str) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>

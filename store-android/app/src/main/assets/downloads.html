@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>App Downloads</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.5/axios.min.js"></script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    margin: 0; padding: 16px;
+    background: #f5f5f7; color: #1a1a1a;
+    padding-bottom: 90px;
+  }
+  h2 { font-size: 20px; margin: 8px 0 16px; color: #1a1a1a; }
+
+  /* Download button (Lightroom-style) */
+  .download-btn {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    width: 100%; padding: 16px;
+    background: #0a8f3d; color: #fff;
+    border: none; border-radius: 28px;
+    font-size: 17px; font-weight: 600;
+    cursor: pointer; transition: opacity 0.15s;
+    box-shadow: 0 4px 14px rgba(10,143,61,0.3);
+    position: relative;
+    overflow: hidden;
+  }
+  .download-btn:active { opacity: 0.85; transform: scale(0.98); }
+  .download-btn:disabled { opacity: 0.9; cursor: not-allowed; }
+  .download-btn svg { width: 22px; height: 22px; }
+
+  .download-btn .dl-progress-bg {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 0%;
+    background: rgba(255,255,255,0.28);
+    transition: width 0.25s linear, background 0.3s;
+    z-index: 0;
+    pointer-events: none;
+  }
+  .download-btn .dl-label {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 100%;
+  }
+  .download-btn.dl-paused .dl-progress-bg {
+    background: rgba(255,165,0,0.55);
+    animation: dlPulse 1.2s ease-in-out infinite;
+  }
+  .download-btn.dl-paused .dl-label::after {
+    content: " ⏸";
+    font-size: 12px;
+    opacity: 0.9;
+  }
+  @keyframes dlPulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 0.9; }
+  }
+  .download-btn.dl-complete .dl-progress-bg {
+    width: 100% !important;
+    background: rgba(76,175,80,0.45);
+  }
+
+  /* Update dialog */
+  .dialog-overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.5);
+    display: none; align-items: center; justify-content: center;
+    z-index: 9999; padding: 20px;
+  }
+  .dialog-overlay.show { display: flex; }
+  .dialog {
+    background: #faf5ff; border-radius: 24px;
+    max-width: 400px; width: 100%; padding: 24px;
+    animation: slideUp 0.25s ease;
+  }
+  @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } }
+  .dialog h3 { margin: 0 0 4px; font-size: 22px; }
+  .dialog .meta { color: #666; font-size: 14px; margin-bottom: 16px; }
+  .dialog .notes {
+    background: #fff; padding: 16px; border-radius: 14px;
+    font-size: 14px; line-height: 1.5; margin-bottom: 16px;
+  }
+  .dialog .warning {
+    background: #fef3c7; padding: 14px;
+    border-radius: 12px; font-size: 13px;
+    display: flex; gap: 10px; align-items: flex-start;
+    margin-bottom: 20px; color: #92400e;
+  }
+  .dialog-actions { display: flex; gap: 12px; }
+  .dialog-actions button { flex: 1; padding: 14px; border-radius: 14px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .btn-later { background: transparent; color: #666; }
+  .btn-update { background: #0a8f3d; color: #fff; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn-update:active { opacity: 0.9; }
+
+  /* Downloads list */
+  .section-title { font-size: 16px; font-weight: 700; margin: 24px 0 12px; }
+  .download-item {
+    background: #fff; border-radius: 14px; padding: 14px;
+    margin-bottom: 10px; display: flex; gap: 12px; align-items: center;
+  }
+  .download-icon {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: #e0f2e9; display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .download-icon svg { width: 22px; height: 22px; color: #0a8f3d; }
+  .download-info { flex: 1; min-width: 0; }
+  .download-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .download-meta { font-size: 12px; color: #888; margin-top: 3px; }
+  .download-open {
+    background: #0a8f3d; color: #fff; border: none;
+    padding: 8px 14px; border-radius: 10px;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+
+  /* Progress toast */
+  .toast {
+    position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%);
+    background: #1a1a1a; color: #fff;
+    padding: 12px 20px; border-radius: 24px;
+    font-size: 14px; z-index: 10000;
+    display: none; align-items: center; gap: 10px;
+    max-width: 90%;
+  }
+  .toast.show { display: flex; }
+  .toast.ok { background: #0a8f3d; }
+  .toast.err { background: #dc2626; }
+  .spinner {
+    width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3);
+    border-top-color: #fff; border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .empty { text-align: center; color: #999; padding: 30px; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<h2>📥 Downloads</h2>
+
+<!-- Main Download Button (Lightroom style) -->
+<button class="download-btn" id="mainDownloadBtn" data-download-btn="main" onclick="handleMainDownload()">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+    <polyline points="7 10 12 15 17 10"/>
+    <line x1="12" y1="15" x2="12" y2="3"/>
+  </svg>
+  <span id="mainDownloadText">Download</span>
+</button>
+
+<!-- Update Available Dialog -->
+<div class="dialog-overlay" id="updateDialog">
+  <div class="dialog">
+    <h3>App Update Available</h3>
+    <div class="meta" id="updateMeta">Current: v2.0 • Latest: v2.0</div>
+
+    <div class="notes" id="updateNotes">
+      Bug fixes, direct APK download, performance boosts, and updated creator catalog.
+    </div>
+
+    <div class="warning">
+      <span>📲</span>
+      <span>APK download hoga aur install prompt automatic khulega.</span>
+    </div>
+
+    <div class="dialog-actions">
+      <button class="btn-later" onclick="closeUpdateDialog()">Later</button>
+      <button class="btn-update" data-update-btn onclick="handleUpdateDownload()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        Download Now
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Downloads List -->
+<div class="section-title">Recent Downloads</div>
+<div id="downloadsList">
+  <div class="empty">Koi download nahi hua abhi</div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast">
+  <div class="spinner" id="toastSpinner"></div>
+  <span id="toastText">Downloading...</span>
+</div>
+
+<script>
+/* ==========================================================
+   ADMIN PANEL SE YE VALUES SET KARO
+   (ya backend se fetch karke set karo)
+   ========================================================== */
+window.APP_CONFIG = {
+  mainDownloadUrl: "",   // e.g. "https://yoursite.com/file.pdf"
+  mainFileName: "",      // optional
+  updateApkUrl: "",      // e.g. "https://yoursite.com/app-v2.apk"
+  updateVersion: "v2.0",
+  currentVersion: "v2.0"
+};
+
+/* ==========================================================
+   CORE: In-app download trigger
+   ========================================================== */
+async function triggerDownload(url, filename, isApk, onProgress) {
+  if (!url) {
+    showToast("❌ Download link set nahi hai", "err");
+    return false;
+  }
+  const fakeStatus = {
+    set innerHTML(html) {
+      const txt = html.replace(/<[^>]*>/g, "");
+      const isOk = html.includes('class="ok"');
+      const isErr = html.includes('class="err"');
+      showToast(txt, isOk ? "ok" : isErr ? "err" : "");
+    }
+  };
+  return await downloadFile(url, filename, fakeStatus);
+}
+
+/* ============================================================
+   CORE DOWNLOAD FUNCTION — yahi asli fix hai
+   ============================================================ */
+async function downloadFile(rawUrl, filename, statusEl) {
+  const setStatus = (msg, cls = "info") => {
+    if (statusEl) statusEl.innerHTML = `<span class="${cls}">${msg}</span>`;
+    console.log(`[Download] ${msg}`);
+  };
+
+  let url = (rawUrl || "").trim();
+  if (!url) {
+    setStatus("❌ URL khali hai", "err");
+    return false;
+  }
+
+  try {
+    setStatus("⏳ Preparing download...");
+
+    // 1. Google Drive link auto-convert
+    const gdMatch = url.match(/drive\.google\.com\/file\/d\/([^/]+)/);
+    if (gdMatch) {
+      url = `https://drive.google.com/uc?export=download&id=${gdMatch[1]}`;
+      console.log("[Download] Google Drive link converted:", url);
+    }
+
+    // Native Android bridge check first
+    let name = filename?.trim() || guessFileName(url);
+    const isApk = url.toLowerCase().includes(".apk") || name.toLowerCase().endsWith(".apk");
+    const mime = isApk ? "application/vnd.android.package-archive" : "";
+
+    if (window.AndroidDownloader && typeof window.AndroidDownloader.download === "function") {
+      try {
+        setStatus("⏳ Native DownloadManager shuru ho raha hai...");
+        window.AndroidDownloader.download(url, name, mime);
+        setStatus("✅ Download shuru ho gaya. Notification dekho", "ok");
+        setTimeout(refreshDownloadsList, 2500);
+        return true;
+      } catch (bridgeErr) {
+        console.warn("[Download] Native bridge exception, using blob fallback:", bridgeErr);
+      }
+    }
+
+    // 2. Fetch file as blob
+    setStatus("⏳ Fetching file...");
+    const res = await fetch(url, {
+      method: "GET",
+      mode: "cors",
+      redirect: "follow"
+    });
+
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+
+    // 3. Filename nikalo
+    if (!filename?.trim()) {
+      const cd = res.headers.get("content-disposition") || "";
+      const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+      if (m) {
+        name = decodeURIComponent(m[1]);
+      } else {
+        name = decodeURIComponent(url.split("/").pop().split("?")[0]) || "download";
+        if (!name || name.length > 100 || !name.includes(".")) name = isApk ? "app.apk" : "file";
+      }
+    }
+
+    // 4. Blob → force download
+    setStatus("⏳ Saving file...");
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = name;              // 👈 yahi magic hai
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+
+    setStatus(`✅ Downloaded: ${name} (${(blob.size / 1024).toFixed(1)} KB)`, "ok");
+    addToDownloadsList(name, blob.size);
+    return true;
+
+  } catch (err) {
+    console.error("[Download] ERROR:", err);
+
+    // Fallback: direct link open karo (cross-origin CORS fail hone par)
+    if (err.message && (err.message.includes("Failed to fetch") || err.name === "TypeError")) {
+      setStatus("⚠️ CORS blocked. Fallback: opening direct link...", "err");
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setStatus("ℹ️ New tab me open kiya. Wahan se save karein.", "info");
+    } else {
+      setStatus(`❌ Error: ${err.message}`, "err");
+    }
+    return false;
+  }
+}
+
+function guessFileName(url) {
+  try {
+    const u = new URL(url);
+    let n = decodeURIComponent(u.pathname.split("/").pop());
+    if (!n || !n.includes(".")) n = "download";
+    return n;
+  } catch { return "download"; }
+}
+
+/* ==========================================================
+   APK SAVE + INSTALL (Native Bridge)
+   ========================================================== */
+async function saveAndInstallApk(blob, fileName) {
+  const base64 = await blobToBase64(blob);
+  if (window.AndroidDownloader && typeof window.AndroidDownloader.saveAndInstall === "function") {
+    window.AndroidDownloader.saveAndInstall(base64, fileName);
+  } else {
+    // Normal browser fallback
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function() { URL.revokeObjectURL(link.href); }, 5000);
+  }
+}
+
+function blobToBase64(blob) {
+  return new Promise(function(resolve, reject) {
+    const reader = new FileReader();
+    reader.onloadend = function() { resolve(reader.result.split(',')[1]); };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+window.onApkInstallComplete = function(status) {
+  const btn = document.querySelector('[data-download-btn][disabled]') ||
+              document.getElementById("mainDownloadBtn") ||
+              document.querySelector('.btn-update[disabled]');
+  if (!btn) return;
+  const originalText = btn.dataset.originalText || "Download";
+  if (status === 'success') btn.innerHTML = '✅ Installed';
+  else if (status === 'cancelled') btn.innerHTML = '⚠️ Cancelled';
+  else if (status === 'permission') btn.innerHTML = '⚠️ Allow install permission';
+  else btn.innerHTML = '❌ Install failed';
+
+  setTimeout(function() {
+    btn.innerHTML = originalText;
+    btn.disabled = false;
+  }, 2500);
+};
+
+function updateDownloadBtn(btn, percent, state) {
+  if (!btn) return;
+  if (!btn.querySelector('.dl-progress-bg')) {
+    const bg = document.createElement('div');
+    bg.className = 'dl-progress-bg';
+    const label = document.createElement('span');
+    label.className = 'dl-label';
+    while (btn.firstChild) label.appendChild(btn.firstChild);
+    btn.appendChild(bg);
+    btn.appendChild(label);
+    btn.classList.add('dl-btn');
+  }
+  const bg = btn.querySelector('.dl-progress-bg');
+  const label = btn.querySelector('.dl-label');
+
+  btn.classList.remove('dl-paused', 'dl-complete');
+
+  if (state === 'downloading') {
+    bg.style.width = percent + '%';
+    label.textContent = percent + '%';
+  } else if (state === 'paused') {
+    bg.style.width = percent + '%';
+    label.textContent = percent + '%';
+    btn.classList.add('dl-paused');
+  } else if (state === 'complete') {
+    bg.style.width = '100%';
+    label.textContent = 'Downloaded ✓';
+    btn.classList.add('dl-complete');
+  } else if (state === 'installing') {
+    bg.style.width = '100%';
+    label.textContent = 'Installing...';
+    btn.classList.add('dl-complete');
+  } else if (state === 'installed') {
+    bg.style.width = '100%';
+    label.textContent = 'Installed ✓';
+    btn.classList.add('dl-complete');
+  }
+}
+
+/* ==========================================================
+   Main "Download" button (Lightroom-style)
+   ========================================================== */
+async function handleMainDownload() {
+  const btn = document.getElementById("mainDownloadBtn");
+  const txt = document.getElementById("mainDownloadText");
+  const url = window.APP_CONFIG.mainDownloadUrl || window.APP_CONFIG.updateApkUrl;
+
+  if (!url) {
+    showToast("❌ No link configured by admin", "err");
+    return;
+  }
+  if (!navigator.onLine) {
+    showToast("📶 No Internet connection", "err");
+    return;
+  }
+
+  const originalHtml = btn.innerHTML;
+  if (!btn.dataset.originalText) btn.dataset.originalText = originalHtml;
+  btn.disabled = true;
+  updateDownloadBtn(btn, 0, 'downloading');
+
+  try {
+    const isApk = url.toLowerCase().includes('.apk') || (window.APP_CONFIG.mainFileName && window.APP_CONFIG.mainFileName.toLowerCase().endsWith('.apk'));
+    const fileName = window.APP_CONFIG.mainFileName || guessFileName(url);
+
+    const response = await axios({
+      url: url,
+      method: 'GET',
+      responseType: 'blob',
+      onDownloadProgress: function(e) {
+        if (e.total) {
+          const p = Math.round((e.loaded * 100) / e.total);
+          updateDownloadBtn(btn, p, 'downloading');
+        } else {
+          const p = Math.min(99, Math.round(e.loaded / (1024 * 1024)));
+          updateDownloadBtn(btn, p, 'downloading');
+        }
+      }
+    });
+
+    updateDownloadBtn(btn, 100, 'complete');
+    const blob = new Blob([response.data], {
+      type: isApk ? 'application/vnd.android.package-archive' : (response.headers['content-type'] || 'application/octet-stream')
+    });
+
+    addToDownloadsList(fileName, blob.size);
+
+    if (isApk) {
+      updateDownloadBtn(btn, 100, 'installing');
+      await saveAndInstallApk(blob, fileName);
+    } else {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+      updateDownloadBtn(btn, 100, 'complete');
+      setTimeout(() => {
+        btn.innerHTML = originalHtml;
+        btn.classList.remove('dl-complete', 'dl-paused');
+        btn.disabled = false;
+      }, 2500);
+    }
+  } catch (err) {
+    console.error("Main download error:", err);
+    btn.innerHTML = '❌ Failed';
+    btn.disabled = false;
+    setTimeout(() => { btn.innerHTML = originalHtml; btn.classList.remove('dl-complete', 'dl-paused'); }, 2500);
+  }
+}
+
+/* ==========================================================
+   Update dialog
+   ========================================================== */
+function openUpdateDialog() {
+  const meta = document.getElementById("updateMeta");
+  if (meta) {
+    meta.textContent = `Current: ${window.APP_CONFIG.currentVersion} • Latest: ${window.APP_CONFIG.updateVersion}`;
+  }
+  document.getElementById("updateDialog").classList.add("show");
+}
+function closeUpdateDialog() {
+  document.getElementById("updateDialog").classList.remove("show");
+}
+
+async function handleUpdateDownload() {
+  const btn = event ? event.target.closest("button") : document.querySelector(".btn-update");
+  const apkUrl = window.APP_CONFIG.updateApkUrl || window.APP_CONFIG.mainDownloadUrl;
+
+  if (!apkUrl) {
+    showToast("❌ No update link configured", "err");
+    return;
+  }
+  if (!navigator.onLine) {
+    showToast("📶 No Internet connection", "err");
+    return;
+  }
+
+  const originalHTML = btn ? btn.innerHTML : "Download Now";
+  if (btn) {
+    btn.disabled = true;
+    updateDownloadBtn(btn, 0, 'downloading');
+  }
+
+  try {
+    const response = await axios({
+      url: apkUrl,
+      method: 'GET',
+      responseType: 'blob',
+      onDownloadProgress: function(e) {
+        if (btn) {
+          if (e.total) {
+            const p = Math.round((e.loaded * 100) / e.total);
+            updateDownloadBtn(btn, p, 'downloading');
+          } else {
+            const p = Math.min(99, Math.round(e.loaded / (1024 * 1024)));
+            updateDownloadBtn(btn, p, 'downloading');
+          }
+        }
+      }
+    });
+
+    if (btn) updateDownloadBtn(btn, 100, 'installing');
+    const blob = new Blob([response.data], {
+      type: 'application/vnd.android.package-archive'
+    });
+    const ver = window.APP_CONFIG.updateVersion || "2.1";
+    await saveAndInstallApk(blob, 'update_' + ver + '.apk');
+    setTimeout(() => {
+      closeUpdateDialog();
+    }, 1500);
+  } catch (err) {
+    console.error("Update download error:", err);
+    if (btn) {
+      btn.innerHTML = '❌ Update failed';
+      btn.disabled = false;
+      setTimeout(() => { btn.innerHTML = originalHTML; btn.classList.remove('dl-complete', 'dl-paused'); }, 2500);
+    }
+  }
+}
+
+/* ==========================================================
+   Downloads list (native se fetch karo)
+   ========================================================== */
+async function refreshDownloadsList() {
+  // Native bridge se list maango
+  if (window.AndroidDownloader && typeof window.AndroidDownloader.getDownloads === "function") {
+    try {
+      const json = window.AndroidDownloader.getDownloads();
+      const items = JSON.parse(json || "[]");
+      renderDownloadsList(items);
+      return;
+    } catch (e) { console.error(e); }
+  }
+  // fallback: localStorage
+  const local = JSON.parse(localStorage.getItem("downloads") || "[]");
+  renderDownloadsList(local);
+}
+
+function renderDownloadsList(items) {
+  const list = document.getElementById("downloadsList");
+  if (!items || items.length === 0) {
+    list.innerHTML = '<div class="empty">Koi download nahi hua abhi</div>';
+    return;
+  }
+  list.innerHTML = items.map(item => `
+    <div class="download-item">
+      <div class="download-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+        </svg>
+      </div>
+      <div class="download-info">
+        <div class="download-name">${escapeHtml(item.name || "file")}</div>
+        <div class="download-meta">${formatSize(item.size)} • ${formatDate(item.time)}</div>
+      </div>
+      <button class="download-open" onclick="openDownloadedFile('${encodeURIComponent(item.uri || "")}')">Open</button>
+    </div>
+  `).join("");
+}
+
+function addToDownloadsList(name, size) {
+  const items = JSON.parse(localStorage.getItem("downloads") || "[]");
+  items.unshift({ name, size, time: Date.now() });
+  localStorage.setItem("downloads", JSON.stringify(items.slice(0, 20)));
+  renderDownloadsList(items);
+}
+
+function openDownloadedFile(encodedUri) {
+  const uri = decodeURIComponent(encodedUri || "");
+  if (window.AndroidDownloader && uri && typeof window.AndroidDownloader.openFile === "function") {
+    window.AndroidDownloader.openFile(uri);
+  }
+}
+
+function formatSize(bytes) {
+  if (!bytes) return "—";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / 1048576).toFixed(1) + " MB";
+}
+
+function formatDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  return d.toLocaleDateString() + " " + d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+/* ==========================================================
+   Toast
+   ========================================================== */
+let toastTimer;
+function showToast(msg, type) {
+  clearTimeout(toastTimer);
+  const toast = document.getElementById("toast");
+  const spinner = document.getElementById("toastSpinner");
+  const text = document.getElementById("toastText");
+
+  text.textContent = msg;
+  toast.className = "toast show " + (type || "");
+  spinner.style.display = type === "ok" || type === "err" ? "none" : "block";
+
+  if (type === "ok" || type === "err") {
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 3000);
+  }
+}
+
+/* ==========================================================
+   Auto-open update dialog if new version available
+   (backend se check karo ya manually call karo)
+   ========================================================== */
+function checkForUpdate(latestVersion, apkUrl) {
+  if (latestVersion && latestVersion !== window.APP_CONFIG.currentVersion) {
+    window.APP_CONFIG.updateVersion = latestVersion;
+    window.APP_CONFIG.updateApkUrl = apkUrl;
+    openUpdateDialog();
+  }
+}
+
+// Page load par downloads list refresh
+window.addEventListener("DOMContentLoaded", () => {
+  refreshDownloadsList();
+});
+</script>
+
+</body>
+</html>

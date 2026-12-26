@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Master Notification Portal</title>
+
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+
+  <script>
+  const firebaseConfig = {
+    apiKey: "AIzaSyAS_SpItHqM3cm9jWXZTDt6GI02USZEQyg",
+    authDomain: "mraarif-e1e96.firebaseapp.com",
+    projectId: "mraarif-e1e96",
+    storageBucket: "mraarif-e1e96.firebasestorage.app",
+    messagingSenderId: "1078681885540",
+    appId: "1:1078681885540:android:adminmaster"
+  };
+
+  if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+  const messaging = firebase.messaging();
+  const VAPID_KEY = "YOUR_VAPID_PUBLIC_KEY";
+
+  async function initNotifications() {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return;
+
+      const token = await messaging.getToken({ vapidKey: VAPID_KEY });
+      await saveTokenToBackend(token);
+
+      messaging.onMessage(function(payload) {
+        showInAppNotification(payload);
+      });
+
+      messaging.onTokenRefresh(async function() {
+        const newToken = await messaging.getToken({ vapidKey: VAPID_KEY });
+        await saveTokenToBackend(newToken);
+      });
+    } catch (e) { console.error('Notif init failed', e); }
+  }
+
+  async function saveTokenToBackend(token) {
+    const user = firebase.auth().currentUser;
+    if (!user) return;
+    const snap = await firebase.firestore().collection('users').doc(user.uid).get();
+    const role = snap.data()?.role || 'user';
+
+    const data = {
+      token: token,
+      role: role,
+      userId: user.uid,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      active: true
+    };
+
+    const col = role === 'admin' ? 'admin_tokens' : 'user_tokens';
+    await firebase.firestore().collection(col).doc(user.uid).set(data, { merge: true });
+  }
+
+  function showInAppNotification(payload) {
+    const title = payload.notification?.title || payload.data?.title || 'Notification';
+    const body  = payload.notification?.body  || payload.data?.body  || '';
+    const url   = payload.data?.url || '/';
+
+    if (Notification.permission === 'granted') {
+      const n = new Notification(title, {
+        body: body,
+        icon: '/icon-192.png',
+        tag: payload.data?.tag || 'default',
+        data: { url: url }
+      });
+      n.onclick = function() { window.focus(); window.location.href = url; n.close(); };
+    }
+  }
+
+  async function removeTokenOnLogout() {
+    const user = firebase.auth().currentUser;
+    if (!user) return;
+    try {
+      await firebase.firestore().collection('user_tokens').doc(user.uid).delete();
+      await firebase.firestore().collection('admin_tokens').doc(user.uid).delete();
+    } catch(e){}
+  }
+  </script>
+
+  <script>
+  window.isOnline = navigator.onLine;
+
+  window.addEventListener('online', function() {
+    window.isOnline = true;
+    hideNetworkBanner();
+    showToast('Internet connected', 'success');
+    flushPendingNotifications();
+  });
+
+  window.addEventListener('offline', function() {
+    window.isOnline = false;
+    showNetworkBanner();
+    showToast('No internet connection', 'error');
+  });
+
+  async function testConnection() {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 3000);
+      await fetch('https://www.google.com/generate_204', {
+        method: 'HEAD', mode: 'no-cors', signal: ctrl.signal
+      });
+      clearTimeout(t);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  async function handleLogin(email, password) {
+    if (!navigator.onLine) { showNetworkError('Please connect to internet'); return; }
+    const ok = await testConnection();
+    if (!ok) { showNetworkError('Please connect to internet'); return; }
+
+    try {
+      showLoading();
+      await firebase.auth().signInWithEmailAndPassword(email, password);
+      hideLoading();
+      setTimeout(initNotifications, 1500);
+    } catch (err) {
+      hideLoading();
+      if (err.code === 'auth/network-request-failed') {
+        showNetworkError('Please connect to internet');
+      } else {
+        showNetworkError(err.message);
+      }
+    }
+  }
+
+  function showNetworkError(msg) {
+    const old = document.getElementById('networkError');
+    if (old) old.remove();
+
+    const div = document.createElement('div');
+    div.id = 'networkError';
+    div.innerHTML =
+      '<div style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#fff;color:#333;padding:24px 32px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.3);z-index:999999;text-align:center;font-family:inherit;max-width:320px;">' +
+        '<div style="font-size:42px;margin-bottom:8px;">📶</div>' +
+        '<div style="font-size:16px;font-weight:600;margin-bottom:6px;">' + msg + '</div>' +
+        '<div style="font-size:13px;color:#666;margin-bottom:16px;">Please check your internet connection and try again</div>' +
+        '<button onclick="document.getElementById(\'networkError\').remove()" style="background:#4285f4;color:#fff;border:none;padding:10px 24px;border-radius:6px;font-size:14px;cursor:pointer;font-weight:600;">OK</button>' +
+      '</div>';
+    document.body.appendChild(div);
+    setTimeout(() => div.remove(), 4000);
+  }
+
+  function showNetworkBanner() {
+    if (document.getElementById('offlineBanner')) return;
+    const b = document.createElement('div');
+    b.id = 'offlineBanner';
+    b.textContent = 'No Internet Connection';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#f44336;color:#fff;padding:8px;text-align:center;font-size:13px;font-weight:600;z-index:999998;';
+    document.body.appendChild(b);
+  }
+
+  function hideNetworkBanner() {
+    const b = document.getElementById('offlineBanner');
+    if (b) b.remove();
+  }
+
+  function showToast(msg, type) {
+    const t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:' + (type === 'error' ? '#f44336' : '#4caf50') + ';color:#fff;padding:10px 20px;border-radius:24px;font-size:13px;z-index:999999;font-weight:600;';
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2500);
+  }
+
+  let pendingNotifications = [];
+
+  function queueNotification(payload) {
+    pendingNotifications.push(payload);
+    localStorage.setItem('pendingNotifs', JSON.stringify(pendingNotifications));
+  }
+
+  async function flushPendingNotifications() {
+    const saved = localStorage.getItem('pendingNotifs');
+    if (!saved) return;
+    try {
+      pendingNotifications = JSON.parse(saved);
+      for (const p of pendingNotifications) {
+        showInAppNotification(p);
+        await new Promise(r => setTimeout(r, 500));
+      }
+      pendingNotifications = [];
+      localStorage.removeItem('pendingNotifs');
+    } catch(e){}
+  }
+
+  if (!navigator.onLine) showNetworkBanner();
+  </script>
+
+  <style>
+  /* ============================================================
+     FIX 1: DOWNLOAD BUTTON PROGRESS BAR
+     ============================================================ */
+  .dl-btn {
+    position: relative;
+    overflow: hidden;
+    transition: background 0.2s;
+  }
+  .dl-btn .dl-progress-bg {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 0%;
+    background: rgba(255,255,255,0.28);
+    transition: width 0.25s linear, background 0.3s;
+    z-index: 0;
+    pointer-events: none;
+  }
+  .dl-btn .dl-label {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 100%;
+  }
+  .dl-btn.dl-paused .dl-progress-bg {
+    background: rgba(255,165,0,0.55);
+    animation: dlPulse 1.2s ease-in-out infinite;
+  }
+  .dl-btn.dl-paused .dl-label::after {
+    content: " ⏸";
+    font-size: 12px;
+    opacity: 0.9;
+  }
+  @keyframes dlPulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 0.9; }
+  }
+  .dl-btn.dl-complete .dl-progress-bg {
+    width: 100% !important;
+    background: rgba(76,175,80,0.45);
+  }
+
+  /* ============================================================
+     FIX 2: VIDEO FULLSCREEN - VERTICAL APP + ROTATED VIDEO
+     ============================================================ */
+  .video-wrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    overflow: hidden;
+  }
+
+  .video-wrapper.fs-rotated {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 999999;
+    background: #000;
+    aspect-ratio: auto;
+    overflow: hidden;
+  }
+
+  /* Rotated video container */
+  .video-wrapper.fs-rotated .video-inner {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 100vh;              /* height of screen becomes width */
+    height: 100vw;             /* width of screen becomes height */
+    transform: translate(-50%, -50%) rotate(90deg);
+    transform-origin: center center;
+    background: #000;
+  }
+
+  .video-wrapper.fs-rotated .video-inner iframe,
+  .video-wrapper.fs-rotated .video-inner video {
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+
+  /* Title overlay - top right (rotated view me) */
+  .video-wrapper.fs-rotated .fs-title {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    z-index: 100;
+    text-shadow: 0 1px 4px rgba(0,0,0,0.6);
+    transition: opacity 0.3s;
+    pointer-events: none;
+    max-height: 60vh;
+    overflow: hidden;
+    letter-spacing: 0.5px;
+  }
+
+  /* Controls overlay */
+  .video-wrapper.fs-rotated .fs-controls {
+    position: absolute;
+    bottom: 20px;
+    left: 20px;
+    right: 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    z-index: 100;
+    transition: opacity 0.3s;
+    color: #fff;
+  }
+
+  .video-wrapper.fs-rotated .fs-controls button {
+    background: rgba(0,0,0,0.6);
+    color: #fff;
+    border: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    font-size: 18px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Hide state (auto-hide after 3s) */
+  .video-wrapper.fs-rotated.hide-ui .fs-title,
+  .video-wrapper.fs-rotated.hide-ui .fs-controls {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Fullscreen button (before fullscreen) */
+  .fs-btn {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    background: rgba(0,0,0,0.6);
+    color: #fff;
+    border: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    font-size: 18px;
+    z-index: 10;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  </style>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.5/axios.min.js"></script>
+
+  <script>
+  (function() {
+    'use strict';
+
+    window.APP_VERSION = '2.0';
+
+    // ============================================================
+    // FIX 1: DOWNLOAD BUTTON PROGRESS BAR (NO ⏳ ICON)
+    // ============================================================
+    function updateDownloadBtn(btn, percent, state) {
+      // state: 'downloading' | 'paused' | 'complete' | 'installing' | 'installed'
+      if (!btn.querySelector('.dl-progress-bg')) {
+        const bg = document.createElement('div');
+        bg.className = 'dl-progress-bg';
+        const label = document.createElement('span');
+        label.className = 'dl-label';
+        // Existing text andar daal do
+        while (btn.firstChild) label.appendChild(btn.firstChild);
+        btn.appendChild(bg);
+        btn.appendChild(label);
+        btn.classList.add('dl-btn');
+      }
+      const bg = btn.querySelector('.dl-progress-bg');
+      const label = btn.querySelector('.dl-label');
+
+      btn.classList.remove('dl-paused', 'dl-complete');
+
+      if (state === 'downloading') {
+        bg.style.width = percent + '%';
+        label.textContent = percent + '%';
+      } else if (state === 'paused') {
+        bg.style.width = percent + '%';
+        label.textContent = percent + '%';
+        btn.classList.add('dl-paused');
+      } else if (state === 'complete') {
+        bg.style.width = '100%';
+        label.textContent = 'Downloaded ✓';
+        btn.classList.add('dl-complete');
+      } else if (state === 'installing') {
+        bg.style.width = '100%';
+        label.textContent = 'Installing...';
+        btn.classList.add('dl-complete');
+      } else if (state === 'installed') {
+        bg.style.width = '100%';
+        label.textContent = 'Installed ✓';
+        btn.classList.add('dl-complete');
+      }
+    }
+
+    const downloadSessions = {}; // { appId: { active, paused, controller, url, fileName, isApk, percent } }
+
+    // ---------- MAIN DOWNLOAD ----------
+    window.downloadApp = async function(appId) {
+      const btn = document.querySelector('[data-download-btn="' + appId + '"]');
+      if (!btn) return;
+      const originalText = btn.dataset.originalText || btn.textContent.trim() || 'Download';
+      if (!btn.dataset.originalText) btn.dataset.originalText = originalText;
+
+      const currentSession = downloadSessions[appId];
+      if (currentSession && currentSession.active) {
+        // Toggle pause/resume
+        if (currentSession.paused) {
+          // Resume
+          currentSession.paused = false;
+          updateDownloadBtn(btn, currentSession.percent, 'downloading');
+          runSessionDownload(appId, btn, originalText);
+        } else {
+          // Pause
+          currentSession.paused = true;
+          try { currentSession.controller.abort(); } catch(e){}
+          updateDownloadBtn(btn, currentSession.percent, 'paused');
+        }
+        return;
+      }
+
+      try {
+        const doc = await firebase.firestore().collection('apps').doc(appId).get();
+        if (!doc.exists) { alert('App not found'); return; }
+
+        const app = doc.data();
+        const url = app.apkUrl || app.downloadUrl;
+        const isApk = app.isApk !== false && (
+          (url && url.toLowerCase().endsWith('.apk')) || app.isApk === true
+        );
+
+        if (!url) {
+          btn.innerHTML = '❌ No link';
+          setTimeout(function() { btn.innerHTML = originalText; }, 2000);
+          return;
+        }
+
+        if (!navigator.onLine) {
+          btn.innerHTML = '📶 No Internet';
+          setTimeout(function() { btn.innerHTML = originalText; }, 2000);
+          return;
+        }
+
+        const baseName = app.fileName || (app.title ?
+          app.title.replace(/[^a-zA-Z0-9]/g, '_') : 'download');
+        const fileName = baseName + (isApk ? '.apk' : '');
+
+        downloadSessions[appId] = {
+          active: true,
+          paused: false,
+          controller: new AbortController(),
+          url: url,
+          fileName: fileName,
+          isApk: isApk,
+          percent: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          chunks: []
+        };
+
+        updateDownloadBtn(btn, 0, 'downloading');
+        await runSessionDownload(appId, btn, originalText);
+
+      } catch (err) {
+        console.error('Download failed:', err);
+        btn.innerHTML = '❌ Failed';
+        delete downloadSessions[appId];
+        setTimeout(function() { btn.innerHTML = originalText; }, 2500);
+      }
+    };
+
+    async function runSessionDownload(appId, btn, originalText) {
+      const sess = downloadSessions[appId];
+      if (!sess) return;
+      sess.controller = new AbortController();
+
+      const headers = {};
+      if (sess.downloadedBytes > 0) {
+        headers['Range'] = 'bytes=' + sess.downloadedBytes + '-';
+      }
+
+      try {
+        const response = await axios({
+          url: sess.url,
+          method: 'GET',
+          responseType: 'blob',
+          headers: headers,
+          signal: sess.controller.signal,
+          onDownloadProgress: function(e) {
+            const loaded = sess.downloadedBytes + e.loaded;
+            const total = e.total ? (sess.downloadedBytes + e.total) : sess.totalBytes;
+            if (total) {
+              sess.totalBytes = total;
+              sess.percent = Math.round((loaded * 100) / total);
+              updateDownloadBtn(btn, sess.percent, sess.paused ? 'paused' : 'downloading');
+            } else {
+              sess.percent = Math.min(99, Math.round(loaded / (1024 * 1024)));
+              updateDownloadBtn(btn, sess.percent, sess.paused ? 'paused' : 'downloading');
+            }
+          }
+        });
+
+        sess.chunks.push(response.data);
+        sess.downloadedBytes += response.data.size;
+        sess.active = false;
+
+        updateDownloadBtn(btn, 100, 'complete');
+
+        const blob = new Blob(sess.chunks, {
+          type: sess.isApk ? 'application/vnd.android.package-archive' :
+                (response.headers['content-type'] || 'application/octet-stream')
+        });
+
+        if (sess.isApk) {
+          updateDownloadBtn(btn, 100, 'installing');
+          await saveAndInstallApk(blob, sess.fileName);
+        } else {
+          triggerDownload(blob, sess.fileName);
+          setTimeout(function() {
+            btn.innerHTML = originalText;
+            btn.classList.remove('dl-complete', 'dl-paused');
+            delete downloadSessions[appId];
+          }, 2500);
+        }
+      } catch (err) {
+        if (axios.isCancel(err) || err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
+          return; // Paused
+        }
+        console.error('Download failed:', err);
+        btn.innerHTML = '❌ Failed';
+        delete downloadSessions[appId];
+        setTimeout(function() {
+          btn.innerHTML = originalText;
+          btn.classList.remove('dl-complete', 'dl-paused');
+        }, 2500);
+      }
+    }
+
+    // ---------- NORMAL FILE DOWNLOAD ----------
+    function triggerDownload(blob, fileName) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function() { URL.revokeObjectURL(link.href); }, 5000);
+    }
+
+    // ---------- APK SAVE + INSTALL ----------
+    async function saveAndInstallApk(blob, fileName) {
+      const base64 = await blobToBase64(blob);
+      if (window.AndroidDownloader && window.AndroidDownloader.saveAndInstall) {
+        window.AndroidDownloader.saveAndInstall(base64, fileName);
+      } else {
+        triggerDownload(blob, fileName);
+      }
+    }
+
+    function blobToBase64(blob) {
+      return new Promise(function(resolve, reject) {
+        const reader = new FileReader();
+        reader.onloadend = function() { resolve(reader.result.split(',')[1]); };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    // ---------- NATIVE CALLBACK ----------
+    window.onApkInstallComplete = function(status) {
+      const btn = document.querySelector('[data-download-btn].dl-complete, [data-download-btn][disabled]');
+      if (!btn) return;
+      if (status === 'success') {
+        updateDownloadBtn(btn, 100, 'installed');
+      } else if (status === 'cancelled') {
+        btn.innerHTML = '⚠️ Cancelled';
+      } else if (status === 'permission') {
+        btn.innerHTML = '⚠️ Allow install permission';
+        return;
+      } else {
+        btn.innerHTML = '❌ Install failed';
+      }
+
+      setTimeout(function() {
+        btn.innerHTML = btn.dataset.originalText || 'Download';
+        btn.classList.remove('dl-complete', 'dl-paused');
+        btn.disabled = false;
+      }, 2500);
+    };
+
+    // ---------- CHECK FOR UPDATE ----------
+    window.checkForUpdate = async function() {
+      const btn = document.querySelector('[data-update-btn]') ||
+                  document.querySelector('.check-update-btn');
+      if (!btn) return;
+      const originalText = btn.innerHTML;
+      if (!btn.dataset.originalText) btn.dataset.originalText = originalText;
+
+      try {
+        const currentVersion = window.APP_VERSION || '1.0.0';
+        const configDoc = await firebase.firestore()
+          .collection('app_config').doc('update').get();
+
+        if (!configDoc.exists) {
+          btn.innerHTML = '✅ Up to date';
+          setTimeout(function() { btn.innerHTML = originalText; }, 2000);
+          return;
+        }
+
+        const config = configDoc.data();
+        const latestVersion = config.version;
+        const apkUrl = config.apkUrl;
+
+        if (compareVersions(currentVersion, latestVersion) >= 0) {
+          btn.innerHTML = '✅ Up to date (v' + currentVersion + ')';
+          setTimeout(function() { btn.innerHTML = originalText; }, 2000);
+          return;
+        }
+
+        if (!navigator.onLine) {
+          btn.innerHTML = '📶 No Internet';
+          setTimeout(function() { btn.innerHTML = originalText; }, 2000);
+          return;
+        }
+
+        updateDownloadBtn(btn, 0, 'downloading');
+
+        const response = await axios({
+          url: apkUrl,
+          method: 'GET',
+          responseType: 'blob',
+          onDownloadProgress: function(e) {
+            if (e.total) {
+              const p = Math.round((e.loaded * 100) / e.total);
+              updateDownloadBtn(btn, p, 'downloading');
+            } else {
+              const p = Math.min(99, Math.round(e.loaded / (1024 * 1024)));
+              updateDownloadBtn(btn, p, 'downloading');
+            }
+          }
+        });
+
+        updateDownloadBtn(btn, 100, 'installing');
+        const blob = new Blob([response.data], {
+          type: 'application/vnd.android.package-archive'
+        });
+        await saveAndInstallApk(blob, 'update_v' + latestVersion + '.apk');
+      } catch (err) {
+        console.error('Update failed:', err);
+        btn.innerHTML = '❌ Update failed';
+        btn.disabled = false;
+        setTimeout(function() {
+          btn.innerHTML = originalText;
+          btn.classList.remove('dl-complete', 'dl-paused');
+        }, 2500);
+      }
+    };
+
+    // ---------- VERSION COMPARE ----------
+    function compareVersions(v1, v2) {
+      const a = String(v1).split('.').map(Number);
+      const b = String(v2).split('.').map(Number);
+      const len = Math.max(a.length, b.length);
+      for (let i = 0; i < len; i++) {
+        const x = a[i] || 0, y = b[i] || 0;
+        if (x > y) return 1;
+        if (x < y) return -1;
+      }
+      return 0;
+    }
+
+    // ============================================================
+    // FIX 2: VIDEO FULLSCREEN - VERTICAL APP + ROTATED VIDEO
+    // ============================================================
+    let uiHideTimer = null;
+    let uiVisible = true;
+    let currentWrapper = null;
+
+    function enterRotatedFullscreen(wrapper) {
+      currentWrapper = wrapper;
+      wrapper.classList.add('fs-rotated');
+
+      // Video inner wrapper banao agar nahi hai
+      let inner = wrapper.querySelector('.video-inner');
+      if (!inner) {
+        inner = document.createElement('div');
+        inner.className = 'video-inner';
+        const iframe = wrapper.querySelector('iframe, video');
+        if (iframe) {
+          wrapper.insertBefore(inner, iframe);
+          inner.appendChild(iframe);
+        }
+      }
+
+      // Title overlay add karo (top right rotated view)
+      if (!wrapper.querySelector('.fs-title')) {
+        const titleEl = document.createElement('div');
+        titleEl.className = 'fs-title';
+        const courseTitle = wrapper.dataset.courseTitle || 'AI Full Course';
+        const episodeTitle = wrapper.dataset.episodeTitle || '01 : Fundamental';
+        titleEl.innerHTML = 
+          'Title : ' + courseTitle + '<br>Epi. ' + episodeTitle;
+        wrapper.appendChild(titleEl);
+      }
+
+      // Controls overlay add karo
+      if (!wrapper.querySelector('.fs-controls')) {
+        const controls = document.createElement('div');
+        controls.className = 'fs-controls';
+        controls.innerHTML = 
+          '<button class="fs-exit" aria-label="Exit">↙</button>' +
+          '<div style="flex:1"></div>' +
+          '<button class="fs-settings" aria-label="Settings">⚙</button>';
+        wrapper.appendChild(controls);
+
+        controls.querySelector('.fs-exit').addEventListener('click', function(e) {
+          e.stopPropagation();
+          exitRotatedFullscreen();
+        });
+      }
+
+      // Status bar hide karo (Android WebView bridge)
+      if (window.AndroidFullscreen && window.AndroidFullscreen.enter) {
+        window.AndroidFullscreen.enter();
+      }
+
+      // Auto-hide UI after 3s
+      startHideTimer();
+
+      // Tap handler - UI toggle
+      wrapper.addEventListener('click', onWrapperTap);
+      wrapper.addEventListener('touchstart', onWrapperTap, { passive: true });
+    }
+
+    function exitRotatedFullscreen() {
+      if (!currentWrapper) return;
+      currentWrapper.classList.remove('fs-rotated', 'hide-ui');
+      currentWrapper.removeEventListener('click', onWrapperTap);
+      currentWrapper.removeEventListener('touchstart', onWrapperTap);
+
+      // Status bar wapas dikhao
+      if (window.AndroidFullscreen && window.AndroidFullscreen.exit) {
+        window.AndroidFullscreen.exit();
+      }
+
+      clearTimeout(uiHideTimer);
+      uiVisible = true;
+      currentWrapper = null;
+    }
+
+    function onWrapperTap(e) {
+      if (!currentWrapper) return;
+      if (e.target.closest('button')) return;
+
+      if (uiVisible) {
+        currentWrapper.classList.add('hide-ui');
+        uiVisible = false;
+        clearTimeout(uiHideTimer);
+      } else {
+        currentWrapper.classList.remove('hide-ui');
+        uiVisible = true;
+        startHideTimer();
+      }
+    }
+
+    function startHideTimer() {
+      clearTimeout(uiHideTimer);
+      if (!currentWrapper) return;
+      uiHideTimer = setTimeout(function() {
+        if (currentWrapper) {
+          currentWrapper.classList.add('hide-ui');
+          uiVisible = false;
+        }
+      }, 3000);
+    }
+
+    // Fullscreen button click handler
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('.fs-btn, [data-fullscreen-btn]');
+      if (!btn) return;
+      e.preventDefault();
+      const wrapper = btn.closest('.video-wrapper');
+      if (!wrapper) return;
+      if (wrapper.classList.contains('fs-rotated')) {
+        exitRotatedFullscreen();
+      } else {
+        enterRotatedFullscreen(wrapper);
+      }
+    }, true);
+
+    window.addEventListener('popstate', function() {
+      if (currentWrapper) {
+        exitRotatedFullscreen();
+        history.pushState(null, '', location.href);
+      }
+    });
+    history.pushState(null, '', location.href);
+
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && currentWrapper) {
+        exitRotatedFullscreen();
+      }
+    });
+
+    // ---------- AUTO BIND CLICKS ----------
+    document.addEventListener('click', function(e) {
+      const dlBtn = e.target.closest('[data-download-btn]');
+      if (dlBtn) {
+        e.preventDefault();
+        window.downloadApp(dlBtn.dataset.downloadBtn);
+        return;
+      }
+      const upBtn = e.target.closest('[data-update-btn], .check-update-btn');
+      if (upBtn) {
+        e.preventDefault();
+        window.checkForUpdate();
+      }
+    }, true);
+
+    window.onFCMToken = function(token) {
+      if (window.saveFCMToken) window.saveFCMToken(token);
+    };
+
+  })();
+  </script>
+</head>
+<body style="margin:0; background:#0F172A; color:#fff; font-family:sans-serif; display:flex; align-items:center; justify-content:center; min-height:100vh;">
+  <div style="text-align:center; padding:20px; max-width:600px; width:100%;">
+    <h2>Admin Master Learning Portal</h2>
+    <p style="color:#94A3B8;">Firebase Cloud Messaging & Push Notification Integration Ready</p>
+    <div style="margin-top:24px; display:flex; flex-direction:column; gap:16px; align-items:center;">
+      <button data-update-btn class="check-update-btn" style="background:#0a8f3d;color:#fff;border:none;padding:12px 28px;border-radius:24px;font-size:15px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(10,143,61,0.3);">Check for Update</button>
+
+      <div class="video-wrapper" 
+           data-course-title="AI Full Course" 
+           data-episode-title="01 : Fundamental"
+           style="border-radius:12px; max-width:480px; width:100%; margin:8px 0;">
+        <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" allowfullscreen></iframe>
+        <button class="fs-btn">⛶</button>
+      </div>
+
+      <div id="appsContainer" style="display:flex; flex-wrap:wrap; gap:12px; justify-content:center; width:100%;"></div>
+    </div>
+  </div>
+
+  <script>
+  // Auto-render apps from Firestore if present
+  if (window.firebase && firebase.firestore) {
+    try {
+      firebase.firestore().collection('apps').onSnapshot(function(snapshot) {
+        const container = document.getElementById('appsContainer');
+        if (!container) return;
+        if (snapshot.empty) return;
+        container.innerHTML = '';
+        snapshot.forEach(function(doc) {
+          const data = doc.data();
+          const card = document.createElement('div');
+          card.style.cssText = 'background:#1E293B;padding:12px 16px;border-radius:12px;display:flex;align-items:center;gap:12px;width:100%;max-width:320px;justify-content:space-between;border:1px solid #334155;';
+          card.innerHTML =
+            '<div style="text-align:left;">' +
+              '<div style="font-weight:600;font-size:14px;color:#fff;">' + (data.title || 'App') + '</div>' +
+              '<div style="font-size:12px;color:#94A3B8;">' + (data.version ? 'v' + data.version : 'Direct APK') + '</div>' +
+            '</div>' +
+            '<button data-download-btn="' + doc.id + '" style="background:#0a8f3d;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;">Download</button>';
+          container.appendChild(card);
+        });
+      });
+    } catch(e) { console.error('Firestore apps listen:', e); }
+  }
+  </script>
+</body>
+</html>

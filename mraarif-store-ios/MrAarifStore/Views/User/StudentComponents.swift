@@ -726,6 +726,8 @@ struct StudentVideoPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var player: AVPlayer?
+    @StateObject private var embedController =
+        FeaturedWebPlayerController()
 
     var body: some View {
         NavigationStack {
@@ -761,18 +763,20 @@ struct StudentVideoPlayerView: View {
                     // onDisappear par pause nahi: EpisodeVideoPlayerView
                     // playing video ko PiP me bhejta hai, warna pause
                     // karta hai.
+                } else if let embed = FeaturedVideoEmbed.resolve(videoUrl) {
+                    // YouTube/Vimeo/Drive/Rumble/Dailymotion embed:
+                    // app ke andar hi WKWebView me play, external nahi.
+                    FeaturedInlineWebPlayer(
+                        embed: embed,
+                        controller: embedController)
+                        .frame(height: 240)
+                        .background(Color.black)
                 } else {
                     StudentEmptyState(
                         systemImage: "play.rectangle.fill",
                         title: title,
-                        detail: "This video will open in an external player (YouTube / Vimeo / Drive link)."
+                        detail: "This video link could not be played in the app."
                     )
-                    StudentPrimaryButton(title: "Watch Now", systemImage: "play.fill") {
-                        if let url = StudentFormat.url(videoUrl) {
-                            openURL(url)
-                        }
-                    }
-                    .padding(.horizontal, 24)
                 }
                 Spacer()
             }

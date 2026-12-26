@@ -688,7 +688,7 @@ extension AppSettings {
         case quizTitle, quizSubtitle, quizDescription, quizBadge
         case featuredCourseIds, supportLinks
         case homepageFootline, homepageFootSubtitle, showHomepageFootline
-        case promptPostsUrl
+        case promptPostsUrl, promptPostUrl
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -719,7 +719,45 @@ extension AppSettings {
         homepageFootline = c.flexString(.homepageFootline, default: d.homepageFootline)
         homepageFootSubtitle = c.flexString(.homepageFootSubtitle, default: d.homepageFootSubtitle)
         showHomepageFootline = c.flexBool(.showHomepageFootline, default: d.showHomepageFootline)
-        promptPostsUrl = c.flexString(.promptPostsUrl, default: d.promptPostsUrl)
+        // Supabase me purani singular key (promptPostUrl) bhi ho sakti hai —
+        // Android ki tarah dono padho, warna admin ka badla link iPhone par ignore hoga.
+        let promptsUrl = c.flexString(.promptPostsUrl)
+        let legacyPromptsUrl = c.flexString(.promptPostUrl)
+        promptPostsUrl = !promptsUrl.isEmpty ? promptsUrl
+            : (!legacyPromptsUrl.isEmpty ? legacyPromptsUrl : d.promptPostsUrl)
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(appName, forKey: .appName)
+        try c.encode(appLogo, forKey: .appLogo)
+        try c.encode(supportLink, forKey: .supportLink)
+        try c.encode(policyText, forKey: .policyText)
+        try c.encode(featuredVideoUrl, forKey: .featuredVideoUrl)
+        try c.encode(featuredVideoTitle, forKey: .featuredVideoTitle)
+        try c.encode(featuredVideoThumbnail, forKey: .featuredVideoThumbnail)
+        try c.encode(featuredVideoDesc, forKey: .featuredVideoDesc)
+        try c.encode(homepageHeadline, forKey: .homepageHeadline)
+        try c.encode(homepageSubtitle, forKey: .homepageSubtitle)
+        try c.encode(showHomepageHeadline, forKey: .showHomepageHeadline)
+        try c.encode(showFeaturedVideo, forKey: .showFeaturedVideo)
+        try c.encode(latestVersionName, forKey: .latestVersionName)
+        try c.encode(latestVersionCode, forKey: .latestVersionCode)
+        try c.encode(updateDownloadUrl, forKey: .updateDownloadUrl)
+        try c.encode(updateReleaseNotes, forKey: .updateReleaseNotes)
+        try c.encode(isUpdateForce, forKey: .isUpdateForce)
+        try c.encode(quizTitle, forKey: .quizTitle)
+        try c.encode(quizSubtitle, forKey: .quizSubtitle)
+        try c.encode(quizDescription, forKey: .quizDescription)
+        try c.encode(quizBadge, forKey: .quizBadge)
+        try c.encode(featuredCourseIds, forKey: .featuredCourseIds)
+        try c.encode(supportLinks, forKey: .supportLinks)
+        try c.encode(homepageFootline, forKey: .homepageFootline)
+        try c.encode(homepageFootSubtitle, forKey: .homepageFootSubtitle)
+        try c.encode(showHomepageFootline, forKey: .showHomepageFootline)
+        // Dono keys likho taaki purana Android (singular) aur naya code
+        // (plural) dono admin ka link padh sakein.
+        try c.encode(promptPostsUrl, forKey: .promptPostsUrl)
+        try c.encode(promptPostsUrl, forKey: .promptPostUrl)
     }
 }
 

@@ -1122,7 +1122,11 @@ struct FeaturedVideoEmbed: Equatable {
     let isYouTube: Bool
 
     static func resolve(_ raw: String) -> FeaturedVideoEmbed? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = trimmed.range(of: #"src=["']([^"']+)["']"#, options: .regularExpression) {
+            trimmed = String(trimmed[r]).replacingOccurrences(of: "src=\"", with: "").replacingOccurrences(of: "src='", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        }
+        if trimmed.hasPrefix("//") { trimmed = "https:" + trimmed }
         guard !trimmed.isEmpty, let url = StudentFormat.url(trimmed) else {
             return nil
         }
@@ -1161,6 +1165,36 @@ struct FeaturedVideoEmbed: Equatable {
                 + "?autoplay=1&playsinline=1") {
             return FeaturedVideoEmbed(url: embedUrl, isYouTube: false)
         }
+        // Rumble: embed link seedha; page link embed id nahi deta,
+        // isliye URL jaisa hai waisa inline webview me (external nahi).
+        if host.contains("rumble.com") {
+            var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            var q = c?.queryItems ?? []
+            if parts.first == "embed",
+               !q.contains(where: { $0.name == "autoplay" }) {
+                q.append(URLQueryItem(name: "autoplay", value: "2"))
+                c?.queryItems = q
+            }
+            return FeaturedVideoEmbed(url: c?.url ?? url, isYouTube: false)
+        }
+        // Dailymotion: /video/{id}, /embed/video/{id}, dai.ly/{id}
+        // -> embed player.
+        if host.contains("dailymotion.com") || host == "dai.ly" {
+            var id: String?
+            if host == "dai.ly" { id = parts.first }
+            else if let i = parts.firstIndex(of: "video"), i + 1 < parts.count {
+                id = parts[i + 1].split(separator: "_").first.map(String.init)
+            }
+            if let id, !id.isEmpty,
+               let embedUrl = URL(string:
+                "https://www.dailymotion.com/embed/video/\(id)?autoplay=1") {
+                return FeaturedVideoEmbed(url: embedUrl, isYouTube: false)
+            }
+        }
+        if host.contains("facebook.com"), let e = URL(string: "https://www.facebook.com/plugins/video.php?href=" + (trimmed.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? trimmed) + "&show_text=false&autoplay=true") { return FeaturedVideoEmbed(url: e, isYouTube: false) }
+        if host.contains("streamable.com"), let id = parts.last, let e = URL(string: "https://streamable.com/e/\(id)?autoplay=1") { return FeaturedVideoEmbed(url: e, isYouTube: false) }
+        if host.contains("loom.com"), let id = parts.last, let e = URL(string: "https://www.loom.com/embed/\(id)?autoplay=1") { return FeaturedVideoEmbed(url: e, isYouTube: false) }
+        if host.contains("instagram.com"), parts.count > 1, let e = URL(string: "https://www.instagram.com/reel/\(parts[1])/embed") { return FeaturedVideoEmbed(url: e, isYouTube: false) }
         // Bunny / pehle se embed link / koi aur stream page: URL
         // seedha inline webview me, autoplay param ke saath.
         var components = URLComponents(url: url,
@@ -1321,7 +1355,9 @@ struct FeaturedInlineWebPlayer: UIViewRepresentable {
                                    "google.com", "vimeo.com",
                                    "archive.org",
                                    "mediadelivery.net",
-                                   "bunnycdn.com"]
+                                   "bunnycdn.com", "rumble.com",
+                                   "dailymotion.com", "dai.ly",
+                                   "dmcdn.net"]
             if host == allowedHost
                 || allowedSuffixes.contains(where: {
                     host == $0 || host.hasSuffix("." + $0)

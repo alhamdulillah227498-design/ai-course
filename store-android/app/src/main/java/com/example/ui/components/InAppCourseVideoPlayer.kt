@@ -289,6 +289,8 @@ private class UniversalPlayerJsBridge(
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 10000
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            conn.setRequestProperty("Accept", "*/*")
+            conn.instanceFollowRedirects = true
             conn.inputStream.bufferedReader().readText()
         } catch (e: Exception) { "" }
     }
@@ -678,10 +680,20 @@ fun InAppCourseVideoPlayer(
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     // Platform page/browse/share par kabhi mat jao — sirf embed/stream andar
                     val u = request?.url?.toString()?.lowercase() ?: return true
-                    val allowed = u.contains("/embed") || u.contains("geo.dailymotion.com") ||
-                        u.contains("player.vimeo.com") || u.contains("youtube") || u.contains("archive.org") ||
-                        u.contains(".m3u8") || u.contains("about:blank") || u.startsWith("data:")
-                    return !allowed
+                    // Iframe/stream/CDN (subframe) hamesha allow - pehle wali
+                    // allowlist Catbox/Rumble-CDN/DM-CDN/Drive ko block karke
+                    // playback tod sakti thi. Sirf main-frame par platform
+                    // browse/share page block karo, taaki user app se bahar
+                    // platform me ghus na sake.
+                    if (request?.isForMainFrame != true) return false
+                    if (u.startsWith("about:") || u.startsWith("data:")) return false
+                    val browsePage =
+                        (u.contains("rumble.com") && !u.contains("/embed") && !u.contains("hls-vod")) ||
+                        u.contains("dailymotion.com/video/") ||
+                        u.contains("youtube.com/watch") || u.contains("youtu.be/") ||
+                        u.contains("facebook.com") || u.contains("instagram.com") ||
+                        u.contains("twitter.com") || u.contains("x.com/")
+                    return browsePage
                 }
                 @Deprecated("Deprecated in Java")
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
@@ -2284,7 +2296,8 @@ fun buildUniversalPlayerHtml(
       // HLS
       if (u.includes(".m3u8")) return "hls";
 
-      // Direct video
+      // Direct video (Catbox direct file bhi app player me)
+      if (u.includes("catbox.moe")) return "mp4";
       if (u.match(/\.(mp4|webm|ogg|ogv|mov|m4v|mkv)(\?|${'$'})/)) return "mp4";
 
       // Vimeo
@@ -2912,6 +2925,7 @@ fun buildUniversalPlayerHtml(
       setInfoBar("HLS Stream: <b>" + url.split("/").pop() + "</b>", "hls");
 
       var wrap = document.getElementById("playerWrap");
+      if (wrap) wrap.innerHTML = "";
       currentVideoEl = document.createElement("video");
       currentVideoEl.controls = false;
       currentVideoEl.playsInline = true;
@@ -2943,8 +2957,10 @@ fun buildUniversalPlayerHtml(
               currentHls.currentLevel = 0;
             }
             var list = [{ code: "auto", displayName: "Auto", size: "" }];
+            var seenH = {};
             data.levels.forEach(function(l, idx) {
-              if (l.height) {
+              if (l.height && !seenH[l.height]) {
+                seenH[l.height] = true;
                 list.push({ code: String(l.height) + "p", displayName: String(l.height) + "p", size: "" });
               }
             });
@@ -3128,8 +3144,9 @@ fun buildUniversalPlayerHtml(
         if (kind === "rumble" && txt) {
           // embedJS Cloudflare block karta hai; embed page HTML me hi
           // hls-vod playlist URL hota hai, wahi nikalo.
-          var hm = txt.match(/https:\\/\\/rumble\.com\\/hls-vod\\/[^\\"]+?playlist\.m3u8/) || txt.match(/https:\/\/rumble\.com\/hls-vod\/[^"]+?playlist\.m3u8/);
-          if (hm) hls = hm[0].split("\\/").join("/");
+          var normTxt = txt.split("\\/").join("/");
+          var hm = normTxt.match(/https:\/\/rumble\.com\/hls-vod\/[^"]+?playlist\.m3u8/);
+          if (hm) hls = hm[0];
         }
         var data = null;
         try { data = txt ? JSON.parse(txt) : null; } catch(e2) {}
@@ -3157,10 +3174,11 @@ fun buildUniversalPlayerHtml(
       // page link iframe me block hota hai: dono ko top-level WebView page ki
       // tarah kholo taaki unke native controls seedha tap ho sakein.
       // geo.dailymotion.com/player/<id>.html wala sahi embed iframe me chalega.
-      if ((low.includes("dailymotion.com/video/") && !low.includes("geo.dailymotion.com")) ||
-          (low.includes("rumble.com/") && !low.includes("rumble.com/embed/"))) {
-        window.location.href = normalized;
-        return;
+      // Top-level page par kabhi mat jao (player/app control khatam ho jata hai,
+      // user platform par browse karne lagta hai). DM ko embed iframe me badlo.
+      if (low.includes("dailymotion.com/video/") && !low.includes("geo.dailymotion.com")) {
+        var dmId = normalized.match(/dailymotion\.com\/video\/([A-Za-z0-9]+)/);
+        if (dmId) normalized = "https://www.dailymotion.com/embed/video/" + dmId[1] + "?autoplay=1";
       }
       var wrap = document.getElementById("playerWrap");
       var iframe = document.createElement("iframe");
@@ -3345,7 +3363,7 @@ fun buildUniversalPlayerHtml(
             return;
           }
         }
-      } else if (activeVideoType === "hls" && currentHls && currentHls.levels) {
+      } else if (currentHls && currentHls.levels) {
         if (q === "auto") {
           currentHls.currentLevel = -1;
         } else {
